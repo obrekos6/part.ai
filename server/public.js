@@ -10,6 +10,7 @@ import { handlePc, json } from './pc-model.js';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 const BASE = '/part.ai/';
+const SITE = 'https://obrekos6.github.io'; // только этому чужому сайту можно обращаться к модели из браузера
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.wasm': 'application/wasm' };
 
 /** Пароль создаётся один раз и лежит в certs.local/password.txt (в git не попадает). */
@@ -22,6 +23,8 @@ export function loadPassword(file = path.join(root, 'certs.local', 'password.txt
 }
 
 const digest = (text) => crypto.createHash('sha256').update(String(text)).digest();
+// сайт присылает пароль в кодированном виде, иначе русские буквы в заголовок не помещаются
+const decoded = (text) => { try { return decodeURIComponent(text); } catch { return ''; } };
 
 /** Не больше limit событий в минуту на один ключ. */
 export function limiter(limit, windowMs = 60_000) {
@@ -45,13 +48,23 @@ export function createPublicServer(password, handle = handlePc) {
 
   return http.createServer((req, res) => {
     const url = req.url.split('?')[0];
-    const who = String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress);
+    if (req.headers.origin === SITE && url.startsWith('/__pc/')) {
+      res.setHeader('Access-Control-Allow-Origin', SITE);
+      res.setHeader('Vary', 'Origin');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type, X-Part-Key', 'Access-Control-Allow-Private-Network': 'true', 'Access-Control-Max-Age': '600' });
+        return res.end();
+      }
+    }
+    // за туннелем все приходят с 127.0.0.1, настоящий адрес — в заголовке
+    const who = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
 
     if (url === '/__pc/status' && req.method === 'GET') { req.url = '/status'; return handle(req, res); }
     if (url === '/__pc/chat' && req.method === 'POST') {
       if ((blocked.get(who) || 0) > Date.now()) return json(res, 429, { error: 'слишком много неверных паролей, подождите 10 минут' });
-      if (!crypto.timingSafeEqual(digest(req.headers['x-part-key'] || ''), digest(password))) {
-        if (!wrong(who)) blocked.set(who, Date.now() + 10 * 60_000);
+      if (!crypto.timingSafeEqual(digest(decoded(req.headers['x-part-key'] || '')), digest(password))) {
+        // вопрос без пароля — не попытка подбора: так сайт спрашивает в первый раз
+        if (req.headers['x-part-key'] && !wrong(who)) blocked.set(who, Date.now() + 10 * 60_000);
         return json(res, 401, { error: 'нужен пароль' });
       }
       if (running >= 3 || !ask(who) || !askAll('все')) return json(res, 429, { error: 'сервер занят, подождите минуту' });

@@ -3,6 +3,7 @@ import * as store from './store.js';
 import { storage } from './storage.js';
 import { wikiSearch, withSources, searchQuery } from './web.js';
 import { shrink } from './photo.js';
+import { askText } from './dialog.js';
 import { summarize } from './summary.js';
 import { pick } from './greeting.js';
 import { icon } from './icons.js';
@@ -633,8 +634,8 @@ export function initChat() {
     toBottom.hidden = stick || isEmpty();
   }, { passive: true });
   toBottom.addEventListener('click', jumpToBottom);
-  $('#greet').addEventListener('click', () => {
-    const name = window.prompt('Как вас называть?', storage.get(NAME_KEY) || '');
+  $('#greet').addEventListener('click', async () => {
+    const name = await askText('Как вас называть?', { value: storage.get(NAME_KEY) || '' });
     if (name === null) return;
     storage.set(NAME_KEY, name.trim().slice(0, 30));
     greet();

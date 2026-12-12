@@ -364,3 +364,13 @@ svg.i { flex-shrink: 0; display: block; }
 .think.live .dots { display: grid; }
 @keyframes dot { 0%, 100% { opacity: .25; transform: scale(.6); } 40% { opacity: 1; transform: scale(1.1); } }
 @media (prefers-reduced-motion: reduce) { .dots i { animation: none; } }
+
+/* своё окно ввода */
+.ask { margin: auto; width: min(340px, 90vw); padding: 20px; border: 1px solid var(--border-2); border-radius: 20px; background: var(--bg-side); color: var(--text); }
+.ask::backdrop { background: rgb(0 0 0 / .65); }
+.ask form { display: flex; flex-direction: column; gap: 14px; }
+.ask p { margin: 0; font-weight: 650; }
+.ask input { padding: 11px 16px; border: 0; outline: 0; border-radius: 999px; background: var(--surface); }
+.ask div { display: flex; justify-content: flex-end; gap: 8px; }
+.ask button { padding: 9px 18px; border-radius: 999px; color: var(--text-2); }
+.ask button.ok { background: var(--text); color: var(--bg); font-weight: 700; }

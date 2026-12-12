@@ -1,5 +1,10 @@
 // Модель на компьютере-сервере: на устройстве ничего не скачивается и не считается.
 
+import { askText } from './dialog.js';
+
+// сайт на GitHub сам модель не считает: он спрашивает компьютер-сервер по его постоянному адресу
+const SERVER = typeof location !== 'undefined' && location.hostname.endsWith('github.io') ? 'https://desktop-jitnv9c.tail8be6f4.ts.net' : '';
+
 let current = null;
 const KEY = 'part-ai-server-key';
 const savedKey = () => { try { return localStorage.getItem(KEY) || ''; } catch { return ''; } };
@@ -7,7 +12,7 @@ const savedKey = () => { try { return localStorage.getItem(KEY) || ''; } catch {
 /** Есть ли сервер с моделью рядом. На обычном хостинге (без сервера) вернёт false. */
 export async function pcAvailable() {
   try {
-    const res = await fetch('/__pc/status', { signal: AbortSignal.timeout(2500) });
+    const res = await fetch(`${SERVER}/__pc/status`, { signal: AbortSignal.timeout(SERVER ? 7000 : 2500) });
     return res.ok && (await res.json()).ok === true;
   } catch {
     return false;
@@ -25,7 +30,7 @@ export async function pcGenerate(messages, { temperature, topP, think, search },
   let tps = null;
   let answer = '';
   try {
-    const post = (key) => fetch('/__pc/chat', {
+    const post = (key) => fetch(`${SERVER}/__pc/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(key ? { 'X-Part-Key': encodeURIComponent(key) } : {}) },
       body: JSON.stringify({ messages, temperature, topP, think, search }),
@@ -34,10 +39,10 @@ export async function pcGenerate(messages, { temperature, topP, think, search },
     let res = await post(savedKey());
     // из интернета сервер пускает только по паролю: спрашиваем один раз и запоминаем
     if (res.status === 401 && typeof window !== 'undefined') {
-      const key = (window.prompt('Пароль от сервера Ермолич Ай Ай') || '').trim();
+      const key = ((await askText('Пароль от сервера Ермолича', { type: 'password' })) || '').trim();
       if (key) {
         res = await post(key);
-        if (res.status !== 401) try { localStorage.setItem(KEY, key); } catch { /* без памяти */ }
+        if (res.ok) try { localStorage.setItem(KEY, key); } catch { /* без памяти */ }
       }
     }
     if (!res.ok) {
