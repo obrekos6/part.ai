@@ -3,8 +3,10 @@
 // Модуль грузится лениво: пока человек не выбрал Core, тяжёлая библиотека (web-llm) не скачивается.
 
 export const CORE_ID = 'core';
-const MODEL_F16 = 'Qwen3-1.7B-q4f16_1-MLC';
-const MODEL_F32 = 'Qwen3-1.7B-q4f32_1-MLC';
+const MODELS = {
+  core: ['Qwen3-1.7B-q4f16_1-MLC', 'Qwen3-1.7B-q4f32_1-MLC'], // Core: быстрая
+  max: ['Qwen3-4B-q4f16_1-MLC', 'Qwen3-4B-q4f32_1-MLC'], // Core Max: умнее, с размышлениями
+};
 
 const SYSTEM = [
   'Ты — part.ai, ассистент, который работает в браузере пользователя.',
@@ -25,24 +27,27 @@ const SYSTEM = [
 
 let engine = null;
 let modelId = '';
+let modelKey = '';
 let loading = null;
 let stopped = false;
 
 export const webgpuSupported = () => typeof navigator !== 'undefined' && !!navigator.gpu;
 
-async function pickModel() {
+async function pickModel(key) {
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error('видеокарта недоступна для браузера (WebGPU)');
-  return adapter.features.has('shader-f16') ? MODEL_F16 : MODEL_F32;
+  const [f16, f32] = MODELS[key] || MODELS.core;
+  return adapter.features.has('shader-f16') ? f16 : f32;
 }
 
 /** Грузит модель. onProgress({phase: 'download' | 'init', loaded, total}). */
-export function loadQwen(onProgress) {
-  if (engine) return Promise.resolve({ engine: 'webllm', model: modelId });
+export function loadQwen(key, onProgress) {
+  if (engine && modelKey === key) return Promise.resolve({ engine: 'webllm', model: modelId });
   if (loading) return loading;
   loading = (async () => {
+    if (engine) await unloadQwen(); // другой размер: освобождаем видеопамять
     if (!webgpuSupported()) throw new Error('нужен браузер с WebGPU (Chrome или Edge)');
-    const id = await pickModel();
+    const id = await pickModel(key);
     const webllm = await import('@mlc-ai/web-llm');
     const worker = new Worker(new URL('./qwen.worker.js', import.meta.url), { type: 'module' });
     try {
@@ -55,6 +60,7 @@ export function loadQwen(onProgress) {
       throw err;
     }
     modelId = id;
+    modelKey = key;
     onProgress && onProgress({ phase: 'init', loaded: 1, total: 1 });
     return { engine: 'webllm', model: id };
   })().finally(() => { loading = null; });
@@ -65,6 +71,7 @@ export async function unloadQwen() {
   const e = engine;
   engine = null;
   modelId = '';
+  modelKey = '';
   if (e) { try { await e.unload(); } catch { /* уже выгружена */ } }
 }
 
@@ -100,7 +107,7 @@ function fit(messages, budget) {
 }
 
 /** Потоковая генерация. Если модель всё же выдаёт <think>…</think>, это уходит в событие «think». */
-export async function generateQwen(messages, { temperature = 0.7, topP = 0.9 }, onEvent) {
+export async function generateQwen(messages, { temperature = 0.7, topP = 0.9, thinking = false }, onEvent) {
   if (!engine) throw new Error('Core не загружена');
   stopped = false;
   const ask = (budget) => engine.chat.completions.create({
@@ -109,16 +116,16 @@ export async function generateQwen(messages, { temperature = 0.7, topP = 0.9 }, 
     stream_options: { include_usage: true },
     temperature,
     top_p: topP,
-    max_tokens: 900,
-    extra_body: { enable_thinking: false },
+    max_tokens: thinking ? 1800 : 900,
+    extra_body: { enable_thinking: thinking },
   });
   let stream;
   try {
-    stream = await ask(5200);
+    stream = await ask(thinking ? 3000 : 5200);
   } catch (err) {
     // не влезли в окно: пробуем с более коротким хвостом истории
     if (!/context|window|token/i.test(String((err && err.message) || err))) throw err;
-    stream = await ask(2200);
+    stream = await ask(thinking ? 1500 : 2200);
   }
   let inThink = false;
   let hold = '';

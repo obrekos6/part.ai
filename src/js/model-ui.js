@@ -15,6 +15,13 @@ const CORE = {
   description: 'Большая модель Qwen3 на 1,7 млрд параметров: понимает русский, пишет код и тексты. Работает на видеокарте вашего устройства (WebGPU), сообщения никуда не уходят.',
   paramsText: '1,7 млрд', bytes: 1100 * 1024 * 1024, sampling: { temperature: 0.55, topP: 0.9 },
 };
+const CORE_MAX = {
+  id: 'coremax', engine: 'webllm', webllm: 'max', version: -1, nick: 'Core Max', label: 'Core Max', think: true, sizeText: 'около 2,5 ГБ',
+  description: 'Qwen3 на 4 млрд параметров с размышлениями: умнее в логике, счёте и коде, но скачивается дольше и отвечает медленнее. Нужна видеокарта с 4 ГБ памяти и более.',
+  paramsText: '4 млрд', bytes: 2500 * 1024 * 1024, sampling: { temperature: 0.6, topP: 0.95 },
+};
+CORE.webllm = 'core';
+CORE.sizeText = 'около 1,1 ГБ';
 const webgpuOk = typeof navigator !== 'undefined' && !!navigator.gpu;
 
 const BASE = import.meta.env.BASE_URL || '/';
@@ -62,7 +69,7 @@ function loadSettings() {
 }
 const saveSettings = () => storage.setJSON(LS_SET, st.settings);
 
-export const models = () => [...(st.manifest ? st.manifest.models : []), ...(coreOn ? [CORE] : [])];
+export const models = () => [...(st.manifest ? st.manifest.models : []), ...(coreOn ? [CORE, CORE_MAX] : [])];
 export const visibleModels = () => models().filter((m) => !m.hidden);
 export const setSettings = (patch) => { Object.assign(st.settings, patch); saveSettings(); emitState(); };
 export const currentEntry = () => models().find((m) => m.id === st.selected) || null;
@@ -84,7 +91,7 @@ function startLoad(entry) {
   let pending;
   try {
     pending = entry.engine === 'webllm'
-      ? loadCore().then((q) => q.loadQwen((p) => {
+      ? loadCore().then((q) => q.loadQwen(entry.webllm, (p) => {
         st.phase = p.phase;
         st.progress = p.phase === 'init' ? 1 : Math.min(1, p.loaded || 0);
         renderProgress();
@@ -152,7 +159,10 @@ export async function generate(messages, onEvent) {
   };
   if (entry.engine === 'webllm') {
     const q = await loadCore();
-    const rc = await q.generateQwen(messages, { temperature: opts.temperature, topP: opts.topP }, onEvent);
+    const rc = await q.generateQwen(messages, { temperature: opts.temperature, topP: opts.topP, thinking: !!entry.think && st.settings.showThink }, (ev) => {
+      if (ev.type === 'think' && !st.settings.showThink) return;
+      onEvent(ev);
+    });
     if (rc.stats && rc.stats.tokensPerSec) { st.tps = rc.stats.tokensPerSec; renderMenuFooter(); }
     return { ...rc, entry };
   }
@@ -173,9 +183,10 @@ export function fallbackToCloud() {
 
 /* ---------------------------------------------------------------- выбор */
 function select(id, { silent = false } = {}) {
-  if (st.selected === 'core' && id !== 'core' && coreOn) {
+  const prev = models().find((m) => m.id === st.selected);
+  if (prev && prev.engine === 'webllm' && id !== prev.id && coreOn) {
     // освобождаем видеопамять, когда уходим с Core
-    delete st.infoById.core;
+    delete st.infoById[prev.id];
     loadCore().then((q) => q.unloadQwen(), () => {});
   }
   st.selected = id;
@@ -205,7 +216,9 @@ async function detectCached() {
     try {
       if (await caches.has('webllm/model')) {
         const wc = await caches.open('webllm/model');
-        if ((await wc.keys()).some((k) => k.url.includes('Qwen3-1.7B'))) st.cached.add('core');
+        const ks = await wc.keys();
+        if (ks.some((k) => k.url.includes('Qwen3-1.7B'))) st.cached.add('core');
+        if (ks.some((k) => k.url.includes('Qwen3-4B'))) st.cached.add('coremax');
       }
     } catch { /* ok */ }
     for (const m of models().filter((x) => x.file)) {
@@ -253,7 +266,7 @@ function itemHTML(m) {
     `<span class="model-item-main">` +
     `<span class="model-item-title"><b>${esc(labelOf(m))}</b>${m.hidden ? `<i>${esc(m.id)}</i>` : ''}${badge}${thinks}</span>` +
     `<span class="model-item-desc">${esc(m.description)}</span>` +
-    (off ? `<span class="model-item-meta">Нужен браузер с WebGPU: Chrome или Edge на компьютере, Chrome на Android.</span>` : `<span class="model-item-meta">${esc(m.paramsText)} параметров · ${m.engine === 'webllm' ? 'первая загрузка около 1,1 ГБ, потом из кэша' : fmtBytes(m.bytes)}</span>`) +
+    (off ? `<span class="model-item-meta">Нужен браузер с WebGPU: Chrome или Edge на компьютере, Chrome на Android.</span>` : `<span class="model-item-meta">${esc(m.paramsText)} параметров · ${m.engine === 'webllm' ? `первая загрузка ${m.sizeText}, потом из кэша` : fmtBytes(m.bytes)}</span>`) +
     `</span><span class="model-item-bar"></span></button>`
   );
 }
