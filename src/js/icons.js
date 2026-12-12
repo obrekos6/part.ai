@@ -1,5 +1,3 @@
-import logoUrl from '../assets/logo-p.png';
-
 // Иконки (в стиле Lucide): строки с путями, оборачиваются в <svg> функцией icon().
 
 const P = {
@@ -42,7 +40,18 @@ export function icon(name, size = 18, extra = '') {
   return `<svg class="i ${extra}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
 }
 
-/** Логотип part.ai: буква «p» на бумажной плитке и фиолетовая точка, которая живёт отдельно (дышит, прыгает, падает при запуске). */
+/** Логотип part.ai: геометрическая «p» на тёмной плитке и цветная точка (градиент синий → фиолетовый → розовый). */
+let logoSeq = 0;
 export function logoMark(size = 28) {
-  return `<span class="mk" style="--s:${size}px" aria-hidden="true"><img src="${logoUrl}" alt="" draggable="false"><i class="dot"></i></span>`;
+  const id = `lg${logoSeq++}`;
+  return `<svg class="mk" style="--s:${size}px" viewBox="0 0 64 64" aria-hidden="true">
+<defs>
+<linearGradient id="${id}t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2d3a66"/><stop offset="1" stop-color="#15161c"/></linearGradient>
+<linearGradient id="${id}d" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6aa3ff"/><stop offset=".55" stop-color="#b18cf0"/><stop offset="1" stop-color="#ff8a9a"/></linearGradient>
+</defs>
+<rect width="64" height="64" rx="16" fill="url(#${id}t)"/>
+<path d="M22.5 50V17.5" stroke="#fff" stroke-width="7" fill="none"/>
+<circle cx="35" cy="29.5" r="10.5" stroke="#fff" stroke-width="7" fill="none"/>
+<circle cx="47.5" cy="47.5" r="5" fill="url(#${id}d)"/>
+</svg>`;
 }

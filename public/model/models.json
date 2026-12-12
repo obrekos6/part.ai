@@ -1,6 +1,6 @@
 {
   "format": "part-mini-manifest/1",
-  "default": "v3",
+  "default": "v4",
   "models": [
     {
       "id": "v1",
@@ -70,6 +70,30 @@
         "topK": 40,
         "topP": 0.92,
         "repeatPenalty": 1.06
+      },
+      "label": "Хорошист",
+      "hidden": true
+    },
+    {
+      "id": "v4",
+      "version": 4,
+      "nick": "Отличник",
+      "file": "part-v4.pmb",
+      "bytes": 4965952,
+      "sha256": "ddb562a68e07e97d5579e3c0461b1c7e8450d52a5973b55f77330dd60b65de50",
+      "params": 4854528,
+      "paramsText": "4,9 млн",
+      "layers": 5,
+      "dim": 256,
+      "ctx": 640,
+      "vocab": 3272,
+      "think": true,
+      "description": "5 слоёв, ~5 млн параметров. Умеет «думать вслух» перед ответом, помнит ход разговора, пишет мини-страницы и код. Учился на моих диалогах и 150 тысячах сгенерированных юмор-движком.",
+      "sampling": {
+        "temperature": 0.7,
+        "topK": 40,
+        "topP": 0.92,
+        "repeatPenalty": 1.05
       },
       "label": "Nano"
     }

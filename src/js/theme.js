@@ -8,7 +8,6 @@ const current = () => root.getAttribute('data-theme') || 'light';
 const paint = () => {
   if (!btn) return;
   btn.innerHTML = icon(current() === 'dark' ? 'sun' : 'moon', 19);
-  btn.firstElementChild.classList.add('turn-in');
 };
 function apply(theme) {
   root.setAttribute('data-theme', theme);

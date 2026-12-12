@@ -22,11 +22,12 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/src/css/style.css">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#7c3aed">
+    <meta name="theme-color" content="#131316">
 </head>
 <body>
     <div class="app" id="app">
@@ -44,6 +45,7 @@
                     <input id="chat-search" type="search" placeholder="Поиск по чатам" autocomplete="off" spellcheck="false" aria-label="Поиск по чатам">
                 </div>
             </div>
+            <div class="sb-label">Недавние</div>
             <nav class="sb-list" id="chat-list" aria-label="Чаты"></nav>
             <div class="sb-foot">
                 <button class="sb-link" id="about-btn" type="button"></button>
@@ -76,9 +78,10 @@
                     <div class="suggestions" id="suggestions"></div>
                     <form class="composer" id="chat-form" autocomplete="off">
                         <button type="button" class="plus" id="plus-btn" title="Настройки ответа" aria-label="Настройки ответа"></button>
-                        <div class="field"><span class="ph" id="ph" aria-hidden="true"></span><textarea id="message-input" class="composer-input" rows="1" aria-label="Сообщение"></textarea></div>
+                        <textarea id="message-input" class="composer-input" rows="1" placeholder="Спросить part.ai" aria-label="Сообщение"></textarea>
                         <button type="submit" class="send" id="send-btn" aria-label="Отправить" disabled></button>
                     </form>
+                    <div class="recent" id="recent"></div>
                 </div>
             </main>
         </div>

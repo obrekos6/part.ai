@@ -119,13 +119,8 @@ export function initSidebar(h2) {
         clearTimeout(confirmTimer);
         confirmId = null;
         const wasActive = store.activeId() === id;
-        item.style.height = `${item.offsetHeight}px`;
-        void item.offsetHeight;
-        item.classList.add('removing');
-        setTimeout(() => {
-          store.remove(id);
-          if (wasActive && handlers.onActiveRemoved) handlers.onActiveRemoved();
-        }, 260);
+        store.remove(id);
+        if (wasActive && handlers.onActiveRemoved) handlers.onActiveRemoved();
       } else {
         confirmId = id;
         clearTimeout(confirmTimer);

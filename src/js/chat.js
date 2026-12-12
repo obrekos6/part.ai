@@ -28,8 +28,6 @@ const SUGGESTIONS = [
 
 let stage, scroll, thread, input, form, sendBtn, toBottom, titleEl, welcomeSub;
 let stick = true;
-const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const PLACEHOLDERS = ['Спросить part.ai', 'Попроси написать стихотворение', 'Попроси сделать HTML-страницу', 'Расскажи, как прошёл день', 'Спроси что угодно'];
 let run = null; // текущая генерация: {stopped, abort, promise}
 
 const isEmpty = () => stage.classList.contains('is-empty');
@@ -66,44 +64,11 @@ function createUser(msg) {
   return h('article', { class: 'msg user', dataset: { id: msg.id } }, h('div', { class: 'bubble', text: msg.content }));
 }
 
-function fadeRange(root, base, chunks, now) {
-  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const jobs = [];
-  let pos = base;
-  for (let n = tw.nextNode(); n; n = tw.nextNode()) {
-    jobs.push([n, pos, pos + n.data.length]);
-    pos += n.data.length;
-  }
-  for (const [n, a, b] of jobs) {
-    const cuts = [];
-    for (const c of chunks) {
-      const s0 = Math.max(a, c.from);
-      const e0 = Math.min(b, c.to);
-      if (s0 < e0) cuts.push([s0, e0, c.t]);
-    }
-    if (!cuts.length) continue;
-    cuts.sort((x, y) => x[0] - y[0]);
-    const frag = document.createDocumentFragment();
-    let cur = a;
-    for (const [s0, e0, t] of cuts) {
-      if (s0 > cur) frag.append(n.data.slice(cur - a, s0 - a));
-      const sp = document.createElement('span');
-      sp.className = 'fd';
-      sp.style.animationDelay = `-${Math.round(now - t)}ms`;
-      sp.textContent = n.data.slice(s0 - a, e0 - a);
-      frag.append(sp);
-      cur = e0;
-    }
-    if (cur < b) frag.append(n.data.slice(cur - a));
-    n.replaceWith(frag);
-  }
-}
-
 function createBot(msg) {
   const el = h('article', { class: 'msg bot', dataset: { id: msg ? msg.id : '' } });
   const body = h('div', { class: 'bot-body' });
   el.append(body);
-  const view = { el, body, nodes: [], think: null, status: null, foot: null, caret: null, fadeLen: 0, chunks: [] };
+  const view = { el, body, nodes: [], think: null, status: null, foot: null, caret: null };
 
   // null — убрать; '' — только крутящийся индикатор; строка — индикатор и пояснение (например, загрузка модели)
   view.setStatus = (text, progress) => {
@@ -137,8 +102,6 @@ function createBot(msg) {
 
   view.setText = (text, streaming) => {
     const segs = splitBlocks(text);
-    const now = performance.now();
-    const fresh = [];
     for (let i = 0; i < segs.length; i++) {
       const sg = segs[i];
       const key = sg.type === 'text' ? `t:${sg.content}` : `c:${sg.lang}|${sg.file}|${sg.closed}|${sg.code}`;
@@ -147,21 +110,8 @@ function createBot(msg) {
       if (view.nodes[i]) view.nodes[i].el.replaceWith(node);
       else body.append(node);
       view.nodes[i] = { key, el: node };
-      if (sg.type === 'text') fresh.push(node);
     }
     while (view.nodes.length > segs.length) view.nodes.pop().el.remove();
-    if (streaming) {
-      // новые символы проявляются плавно (как в Gemini): помечаем их и красим в спан с анимацией
-      const mds = view.nodes.map((n) => n.el).filter((e) => e.classList.contains('md'));
-      const total = mds.reduce((a, e) => a + e.textContent.length, 0);
-      if (total > view.fadeLen) { view.chunks.push({ from: view.fadeLen, to: total, t: now }); view.fadeLen = total; }
-      view.chunks = view.chunks.filter((c) => now - c.t < 700);
-      let base = 0;
-      for (const e of mds) {
-        if (fresh.includes(e)) fadeRange(e, base, view.chunks, now);
-        base += e.textContent.length;
-      }
-    }
     if (streaming) {
       if (!view.caret) view.caret = h('span', { class: 'caret' });
       const last = view.nodes[view.nodes.length - 1];
@@ -192,7 +142,7 @@ function createBot(msg) {
     foot.append(copy);
     if (isLast) {
       const re = h('button', { class: 'act', type: 'button', 'data-act': 'regen', title: 'Ответить заново', 'aria-label': 'Ответить заново', html: icon('refresh', 16) });
-      re.addEventListener('click', () => { re.firstElementChild.classList.add('spin'); regenerate(m.id); });
+      re.addEventListener('click', () => { regenerate(m.id); });
       foot.append(re);
     }
     const meta = m.meta || {};
@@ -252,10 +202,9 @@ function setBusy(on) {
 function refreshSend(busy = !!run) {
   const has = input.value.trim().length > 0;
   const stop = busy && !has;
-  const wasOff = sendBtn.disabled;
   sendBtn.classList.toggle('stop', stop);
   sendBtn.disabled = !busy && !has;
-  if (wasOff && !sendBtn.disabled) { sendBtn.classList.remove('pop'); void sendBtn.offsetWidth; sendBtn.classList.add('pop'); }
+  sendBtn.innerHTML = icon(stop ? 'stop' : 'arrowUp', stop ? 20 : 19);
   sendBtn.setAttribute('aria-label', stop ? 'Остановить' : 'Отправить');
 }
 
@@ -394,35 +343,15 @@ async function regenerate(botId) {
   await reply(chat);
 }
 
-/** Сообщение «вылетает» из поля ввода на своё место в ленте. */
-function flyIn(u, from) {
-  const b = u.querySelector('.bubble');
-  if (!b || !from || reduceMotion) return;
-  const to = b.getBoundingClientRect();
-  const dx = from.right - to.right;
-  const dy = from.bottom - to.bottom - 6;
-  b.style.transformOrigin = '100% 100%';
-  b.animate(
-    [{ transform: `translate(${dx}px, ${dy}px) scale(0.86)`, opacity: 0.2 }, { transform: 'none', opacity: 1 }],
-    { duration: 600, easing: 'cubic-bezier(0.2, 0.85, 0.25, 1.05)' },
-  );
-}
-
-async function send(text, from) {
+async function send(text) {
   if (run) await stopRun();
   const chat = store.ensureActive();
   const um = store.addMessage(chat, { role: 'user', content: text });
-  if (isEmpty() && !reduceMotion) {
-    stage.classList.add('leaving');
-    await sleep(230);
-    stage.classList.remove('leaving');
-  }
   setEmpty(false);
   const u = createUser(um);
   thread.append(u);
   stick = true;
   scroll.scrollTop = scroll.scrollHeight;
-  flyIn(u, from);
   await reply(chat);
 }
 
@@ -442,6 +371,7 @@ export async function showChat(id) {
   if (!chat || !chat.messages.length) {
     setEmpty(true);
     drawSuggestions();
+    drawRecent();
     return;
   }
   chat.messages.forEach((m, i) => {
@@ -462,9 +392,36 @@ function drawSuggestions() {
   box.innerHTML = '';
   [...SUGGESTIONS].sort(() => Math.random() - 0.5).slice(0, 4).forEach((t, i) => {
     const b = h('button', { class: 'chip', type: 'button', text: t, style: `animation-delay:${0.08 * i + 0.15}s` });
-    b.addEventListener('click', () => { send(t, b.getBoundingClientRect()); });
+    b.addEventListener('click', () => { send(t); });
     box.append(b);
   });
+}
+
+const ago = (ts) => {
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'только что';
+  if (m < 60) return `${m} мин. назад`;
+  const hh = Math.round(m / 60);
+  if (hh < 24) return `${hh} ч. назад`;
+  const d = Math.round(hh / 24);
+  if (d === 1) return 'вчера';
+  if (d < 7) return `${d} дн. назад`;
+  return new Date(ts).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+};
+
+/** Недавние чаты под полем ввода на пустом экране (на компьютере). */
+function drawRecent() {
+  const box = $('#recent');
+  if (!box) return;
+  box.innerHTML = '';
+  const cs = store.chats().filter((x) => x.messages.length).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
+  if (!cs.length) return;
+  box.append(h('div', { class: 'recent-head' }, h('span', { text: 'Недавние чаты' })));
+  for (const x of cs) {
+    const b = h('button', { class: 'rc', type: 'button' }, h('span', { class: 'rc-t', text: x.title }), h('span', { class: 'rc-d', text: ago(x.updatedAt) }));
+    b.addEventListener('click', () => showChat(x.id));
+    box.append(b);
+  }
 }
 
 function drawWelcome() {
@@ -484,10 +441,7 @@ export function initChat() {
   stage = $('#stage'); scroll = $('#scroll'); thread = $('#thread'); input = $('#message-input'); form = $('#chat-form');
   sendBtn = $('#send-btn'); toBottom = $('#to-bottom'); titleEl = $('#topbar-title'); welcomeSub = $('#welcome-sub');
   $('#welcome-logo').innerHTML = logoMark(64);
-  splitWords($('#welcome-title'));
-  initPlaceholder();
   toBottom.innerHTML = icon('arrowDown', 19);
-  sendBtn.innerHTML = `<span class="s-ico s-arrow">${icon('arrowUp', 19)}</span><span class="s-ico s-stop">${icon('stop', 20)}</span>`;
   refreshSend();
   const mainEl = $('#main');
 
@@ -500,18 +454,7 @@ export function initChat() {
 
   const coarse = window.matchMedia('(pointer: coarse)').matches;
   const autosize = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 200)}px`; };
-  let kickAt = 0;
-  input.addEventListener('input', () => {
-    autosize();
-    refreshSend();
-    auroraPulse(0.07);
-    const now = performance.now();
-    if (now - kickAt > 140) {
-      kickAt = now;
-      const mk = document.querySelector('#welcome-logo .mk');
-      if (mk) { mk.classList.remove('kick'); void mk.offsetWidth; mk.classList.add('kick'); }
-    }
-  });
+  input.addEventListener('input', () => { autosize(); refreshSend(); auroraPulse(0.07); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse) {
       e.preventDefault();
@@ -526,12 +469,11 @@ export function initChat() {
       else { form.classList.add('shake'); setTimeout(() => form.classList.remove('shake'), 380); }
       return;
     }
-    const from = input.getBoundingClientRect();
     input.value = '';
     autosize();
     refreshSend();
     if (navigator.vibrate) navigator.vibrate(8);
-    send(text, from);
+    send(text);
     if (!coarse) input.focus();
   });
 
@@ -547,31 +489,4 @@ export function initChat() {
   // открываем последний активный чат или пустой экран
   const a = store.active();
   showChat(a ? a.id : null);
-}
-
-/** Заголовок приветствия: каждое слово появляется со своей задержкой (из размытия, снизу вверх). */
-function splitWords(el) {
-  const words = el.textContent.trim().split(/\s+/);
-  el.setAttribute('aria-label', el.textContent.trim());
-  el.innerHTML = words.map((w, i) => `<span class="w" style="--i:${i}" aria-hidden="true">${w}</span>`).join(' ');
-}
-
-/** Подсказка в поле ввода: фразы по очереди сменяют друг друга. */
-function initPlaceholder() {
-  const ph = $('#ph');
-  let i = 0;
-  ph.textContent = PLACEHOLDERS[0];
-  input.addEventListener('input', () => ph.classList.toggle('hide', !!input.value));
-  if (reduceMotion) return;
-  setInterval(() => {
-    if (input.value || document.hidden || !isEmpty()) return;
-    ph.classList.add('out');
-    setTimeout(() => {
-      i = (i + 1) % PLACEHOLDERS.length;
-      ph.textContent = PLACEHOLDERS[i];
-      ph.classList.remove('out');
-      ph.classList.add('in');
-      requestAnimationFrame(() => requestAnimationFrame(() => ph.classList.remove('in')));
-    }, 260);
-  }, 4200);
 }

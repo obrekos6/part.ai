@@ -9,15 +9,15 @@
 .model-pill[aria-expanded='true'] .model-chev { transform: rotate(180deg); }
 .model-bar { position: absolute; left: 14px; right: 14px; bottom: 3px; height: 2px; border-radius: 2px; background: var(--accent); transform-origin: left center; transform: scaleX(0); transition: transform 0.15s linear; }
 .model-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--muted); }
-.model-dot.ready { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 24%, transparent); }
+.model-dot.ready { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 24%, transparent); animation: readyPing 2.8s ease-out infinite; }
+@keyframes readyPing { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 8px transparent; } }
 .model-dot.loading { background: var(--accent); animation: modelPulse 1s ease-in-out infinite; }
 .model-dot.error { background: var(--danger); }
 .model-dot.cloud { background: transparent; border: 2px solid var(--accent); }
 @keyframes modelPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
 
-.model-menu { position: absolute; left: 0; top: calc(100% + 8px); width: 372px; max-width: calc(100vw - 20px); max-height: min(72dvh, 600px); overflow-y: auto; z-index: 70; padding: 8px; background: var(--bg-side); border-radius: 26px; box-shadow: var(--shadow-pop); transform-origin: top left; animation: menuIn 0.25s var(--ease) both; }
+.model-menu { position: absolute; left: 0; top: calc(100% + 8px); width: 372px; max-width: calc(100vw - 20px); max-height: min(72dvh, 600px); overflow-y: auto; z-index: 70; padding: 8px; background: var(--bg-side); border-radius: 26px; box-shadow: var(--shadow-pop); transform-origin: top left; }
 [data-theme='light'] .model-menu { background: #fff; }
-@keyframes menuIn { from { opacity: 0; transform: translateY(-8px) scale(0.97); } to { opacity: 1; transform: none; } }
 .model-menu[hidden] { display: none; }
 .model-menu-head { padding: 10px 14px 2px; font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
 .model-note { padding: 4px 14px 10px; font-size: 13px; line-height: 1.5; color: var(--text-2); }
