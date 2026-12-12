@@ -175,6 +175,8 @@ def main(argv=None):
     else:
         say("   токенайзер (BPE)...")
         bpe = train_bpe(plan_texts(train_plan), recipe["bpe_merges"], verbose=False)
+    with open(os.path.join(run_dir, "tokenizer.json"), "w", encoding="utf-8") as f:  # сразу, чтобы можно было продолжить прерванный запуск
+        json.dump(bpe.to_json(), f, ensure_ascii=False)
     cfg = Config(vocab=bpe.vocab_size, **{k: v for k, v in recipe["model"].items()})
     cfg.tie = recipe["model"].get("tie", True)
     ctx = cfg.ctx
