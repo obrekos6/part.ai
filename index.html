@@ -5,16 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="color-scheme" content="light dark">
     <title>part.ai</title>
-    <meta name="claude:search" content="A chat window where you talk to part.ai, a small neural network trained from scratch that runs entirely in your browser. You type a message and it answers in Russian, with jokes, short code and mini web pages. It has chat history, light and dark themes, a model picker and a code preview panel. Similar to a compact ChatGPT-style assistant.">
+    <meta name="description" content="part.ai — чат с нейросетью на русском: отвечает на вопросы, пишет тексты и код, показывает мини-страницы. Модель можно скачать и запускать прямо в браузере.">
 
     <!-- применяем тему и состояние панели до отрисовки, чтобы не мигало -->
     <script>
         (function () {
-            var theme = null, sb = null;
-            try { theme = localStorage.getItem('part-ai-theme'); sb = localStorage.getItem('part-ai-sidebar'); } catch (e) { /* хранилище недоступно */ }
-            if (!theme) theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            var sb = null;
+            try { sb = localStorage.getItem('part-ai-sidebar'); } catch (e) { /* хранилище недоступно */ }
             var root = document.documentElement;
-            root.setAttribute('data-theme', theme);
+            root.setAttribute('data-theme', 'dark');
             var closed = window.innerWidth < 900 || sb === 'hidden';
             root.setAttribute('data-sb', closed ? 'closed' : 'open');
         })();
@@ -27,7 +26,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#131316">
+    <meta name="theme-color" content="#000000">
 </head>
 <body>
     <div class="app" id="app">
@@ -35,8 +34,8 @@
 
         <aside class="sidebar" id="sidebar" aria-label="История чатов">
             <div class="sb-head">
+                <button class="icon-btn" id="sb-close" type="button" title="Панель чатов" aria-label="Панель чатов"></button>
                 <a class="brand" href="./" id="brand" aria-label="part.ai"></a>
-                <button class="icon-btn" id="sb-close" type="button" title="Скрыть панель" aria-label="Скрыть панель"></button>
             </div>
             <div class="sb-actions">
                 <button class="sb-new" id="new-chat-btn" type="button"></button>
@@ -47,14 +46,10 @@
             </div>
             <div class="sb-label">Недавние</div>
             <nav class="sb-list" id="chat-list" aria-label="Чаты"></nav>
-            <div class="sb-foot">
-                <button class="sb-link" id="about-btn" type="button"></button>
-                <button class="icon-btn" id="theme-toggle" type="button" title="Сменить тему" aria-label="Сменить тему"></button>
-            </div>
         </aside>
 
         <div class="main" id="main">
-            <div class="aurora" aria-hidden="true"><canvas id="aurora-cv"></canvas><div class="grain"></div></div>
+            <div class="aurora" aria-hidden="true"><canvas id="aurora-cv"></canvas></div>
 
             <header class="topbar">
                 <button class="icon-btn glass" id="toggle-btn" type="button" title="Панель чатов" aria-label="Панель чатов"></button>
@@ -65,23 +60,15 @@
 
             <main class="stage is-empty" id="stage">
                 <div class="scroll" id="scroll">
-                    <section class="welcome" id="welcome">
-                        <div class="welcome-logo" id="welcome-logo"></div>
-                        <h1 id="welcome-title">Чем могу помочь?</h1>
-                        <p class="welcome-sub" id="welcome-sub"></p>
-                    </section>
                     <div class="thread" id="thread" role="log" aria-live="polite"></div>
                 </div>
                 <button class="to-bottom" id="to-bottom" type="button" aria-label="К последнему сообщению" hidden></button>
 
                 <div class="composer-wrap">
-                    <div class="suggestions" id="suggestions"></div>
                     <form class="composer" id="chat-form" autocomplete="off">
-                        <button type="button" class="plus" id="plus-btn" title="Настройки ответа" aria-label="Настройки ответа"></button>
                         <textarea id="message-input" class="composer-input" rows="1" placeholder="Спросить part.ai" aria-label="Сообщение"></textarea>
                         <button type="submit" class="send" id="send-btn" aria-label="Отправить" disabled></button>
                     </form>
-                    <div class="recent" id="recent"></div>
                 </div>
             </main>
         </div>

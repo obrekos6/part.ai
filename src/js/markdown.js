@@ -1,5 +1,6 @@
 // Разбор ответа модели: блоки кода (в том числе ещё не закрытые во время печати) и Markdown-текст.
 import { esc } from './ui-kit.js';
+import { renderMath } from './math.js';
 
 const NUL = String.fromCharCode(0);
 const FENCE = /^ {0,3}```([\w+#.-]*)(?::([^\n`]+))?[ \t]*$/;
@@ -46,10 +47,14 @@ export function splitBlocks(text) {
 /* ------------------------------------------------------------------ строчная разметка */
 export function inline(src) {
   const spans = [];
-  let s = esc(src).replace(/`([^`\n]+)`/g, (_, c) => {
-    spans.push(`<code>${c}</code>`);
-    return NUL + (spans.length - 1) + NUL;
-  });
+  const keep = (html) => { spans.push(html); return NUL + (spans.length - 1) + NUL; };
+  // код и формулы прячем до разметки: внутри них «*» и «_» значат другое
+  const raw = String(src)
+    .replace(/`([^`\n]+)`/g, (_, c) => keep(`<code>${esc(c)}</code>`))
+    .replace(/\\\((.+?)\\\)|\$\$(.+?)\$\$/g, (_, a, b) => keep(renderMath(a ?? b)))
+    // одиночные $…$ считаем формулой, только если это похоже на неё: «$5 и $10» остаются деньгами
+    .replace(/\$([^$\n]+?)\$/g, (all, f) => (/[\\^_=]/.test(f) || /^\s*[A-Za-z]{1,3}\s*$/.test(f) ? keep(renderMath(f)) : all));
+  let s = esc(raw);
   s = s.replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?])/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
   s = s.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '<strong>$1</strong>');
@@ -109,7 +114,23 @@ export function renderMarkdown(text) {
     const line = lines[i];
     if (!line.trim()) { flushPara(); i++; continue; }
     let m;
-    if ((m = /^(#{1,4})\s+(.+?)\s*#*$/.exec(line))) {
+    if ((m = /^\s*(\$\$|\\\[)(.*)$/.exec(line))) {
+      // формула отдельной строкой; пока ответ печатается, закрывающего знака может ещё не быть
+      const close = m[1] === '$$' ? '$$' : '\\]';
+      let rest = m[2];
+      const body = [];
+      i++;
+      while (!rest.includes(close)) {
+        body.push(rest);
+        if (i >= lines.length) { rest = ''; break; }
+        rest = lines[i++];
+      }
+      const at = rest.indexOf(close);
+      body.push(at < 0 ? rest : rest.slice(0, at));
+      flushPara();
+      html += `<div class="math-block">${renderMath(body.join(' '))}</div>`;
+      if (at >= 0 && rest.slice(at + 2).trim()) para.push(rest.slice(at + 2));
+    } else if ((m = /^(#{1,4})\s+(.+?)\s*#*$/.exec(line))) {
       flushPara();
       const lvl = Math.min(4, m[1].length) + 1; // h1 в ответе слишком крупный → h2…h5
       html += `<h${lvl}>${inline(m[2])}</h${lvl}>`;

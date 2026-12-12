@@ -1,28 +1,37 @@
-// Выбор модели в шапке: Core и Core Max (Qwen3 работает прямо в браузере на видеокарте, WebGPU) и «Облако» (запасной вариант).
+// Выбор модели в шапке. Сверху без скачивания: Core Pro на компьютере-сервере (или «Облако», если сервера нет).
+// Снизу Core и Core Max: скачиваются и работают прямо в браузере на видеокарте (WebGPU).
 // Здесь же загрузка весов и настройки ответа.
 
 import { storage } from './storage.js';
 import { icon } from './icons.js';
 import { esc } from './ui-kit.js';
+import { fullyCached } from './cached.js';
+import { pcAvailable, pcGenerate, pcStop } from './pc.js';
 import '../css/model-ui.css';
 
-/* в сборке для песочницы (VITE_NO_CLOUD=1) облако и Qwen недоступны: запросы на другие серверы запрещены */
+/* в сборке для песочницы (VITE_NO_CLOUD=1) облако и локальные модели недоступны: запросы на другие серверы запрещены */
 export const cloudAvailable = import.meta.env.VITE_NO_CLOUD !== '1';
 const coreOn = import.meta.env.VITE_NO_CLOUD !== '1';
-const loadCore = () => (coreOn ? import('./qwen.js') : Promise.reject(new Error('Qwen недоступна в этой сборке')));
-const LS_SEL = 'part-ai-model-2';
+const loadCore = () => (coreOn ? import('./core.js') : Promise.reject(new Error('Core недоступна в этой сборке')));
+const LS_SEL = 'part-ai-model-3';
 const LS_SET = 'part-ai-model-settings-2';
 
 const CORE = {
   id: 'core', engine: 'webllm', webllm: 'core', label: 'Core', think: false, sizeText: 'около 1,1 ГБ', paramsText: '1,7 млрд',
-  description: 'Qwen3, 1,7 млрд параметров. Быстрая: подходит для вопросов, текстов и простого кода.',
+  description: '1,7 млрд параметров. Быстрая: подходит для вопросов, текстов и простого кода.',
   sampling: { temperature: 0.55, topP: 0.9 },
 };
 const CORE_MAX = {
   id: 'coremax', engine: 'webllm', webllm: 'max', label: 'Core Max', think: true, sizeText: 'около 2,5 ГБ', paramsText: '4 млрд',
-  description: 'Qwen3, 4 млрд параметров. Умнее в логике, счёте и коде; на сложные вопросы сначала размышляет. Нужна видеокарта с 4 ГБ памяти и более.',
+  description: '4 млрд параметров. Умнее в логике, счёте и коде; на сложные вопросы сначала размышляет. Нужна видеокарта с 4 ГБ памяти и более.',
   sampling: { temperature: 0.6, topP: 0.95 },
 };
+const PC = {
+  id: 'pc', engine: 'pc', label: 'Core Pro', think: false, paramsText: '9 млрд',
+  description: '9 млрд параметров. Самая умная и быстрая: считает сервер, на устройстве ничего не скачивается.',
+  sampling: { temperature: 0.7, topP: 0.9 },
+};
+let pcReady = false;
 const webgpuOk = typeof navigator !== 'undefined' && !!navigator.gpu;
 
 const st = {
@@ -60,7 +69,7 @@ function loadSettings() {
 }
 const saveSettings = () => storage.setJSON(LS_SET, st.settings);
 
-export const models = () => (coreOn ? [CORE, CORE_MAX] : []);
+export const models = () => [...(pcReady ? [PC] : []), ...(coreOn ? [CORE, CORE_MAX] : [])];
 export const visibleModels = models;
 export const setSettings = (patch) => { Object.assign(st.settings, patch); saveSettings(); emitState(); };
 export const currentEntry = () => models().find((m) => m.id === st.selected) || null;
@@ -79,7 +88,7 @@ function startLoad(entry) {
   st.phase = 'download';
   st.error = null;
   render();
-  const pending = loadCore().then((q) => q.loadQwen(entry.webllm, (p) => {
+  const pending = loadCore().then((q) => q.loadEngine(entry.webllm, (p) => {
     st.phase = p.phase;
     st.progress = p.phase === 'init' ? 1 : Math.min(1, p.loaded || 0);
     renderProgress();
@@ -103,7 +112,7 @@ function startLoad(entry) {
     });
 }
 
-const isLoaded = (entry) => !!st.infoById[entry.id];
+const isLoaded = (entry) => entry.engine === 'pc' || !!st.infoById[entry.id];
 
 /** Загружает выбранную модель (если ещё не загружена). onProgress({phase, loaded, total, entry}). */
 export function ensureModelLoaded(onProgress) {
@@ -135,49 +144,74 @@ export async function generate(messages, onEvent) {
   const temperature = Math.min(1.3, Math.max(0.2, (s.temperature ?? 0.6) * (0.6 + 0.8 * k)));
   const last = messages[messages.length - 1];
   const thinking = !!entry.think && st.settings.showThink && !!last && needsThinking(last.content);
+  if (entry.engine === 'pc') {
+    const done = await pcGenerate(messages, { temperature, topP: s.topP ?? 0.9 }, onEvent);
+    if (done.stats.tokensPerSec) { st.tps = done.stats.tokensPerSec; renderMenuFooter(); }
+    return { ...done, entry };
+  }
   const q = await loadCore();
-  const r = await q.generateQwen(messages, { temperature, topP: s.topP ?? 0.9, thinking }, (ev) => {
-    if (ev.type === 'think' && !st.settings.showThink) return;
-    onEvent(ev);
-  });
+  let r;
+  try {
+    r = await q.generateLocal(messages, { temperature, topP: s.topP ?? 0.9, thinking }, (ev) => {
+      if (ev.type === 'think' && !st.settings.showThink) return;
+      onEvent(ev);
+    });
+  } catch (err) {
+    // телефону не хватило видеопамяти или он забрал её у вкладки: библиотека молча выгружает модель.
+    // Забываем, что она загружена, — тогда «Повторить» поднимет её заново из кэша.
+    q.report(`ответ прервался (${entry.id}): ${(err && err.message) || err}`);
+    if (!q.isModelLost(err)) throw err;
+    await new Promise((resolve) => setTimeout(resolve, 400)); // причина из фонового потока приходит чуть позже
+    const why = q.lostReason();
+    delete st.infoById[entry.id];
+    st.status = 'idle';
+    q.unloadEngine(); // не ждём: зависший поток не должен задерживать сообщение
+    render();
+    throw new Error(`Модель выгрузилась из видеопамяти. Нажмите «Повторить», она загрузится заново из кэша.${why ? ` Причина: ${why.slice(0, 200)}` : ''}`);
+  }
   if (r.stats && r.stats.tokensPerSec) { st.tps = r.stats.tokensPerSec; renderMenuFooter(); }
   return { ...r, entry };
 }
 
-export const stopGenerating = () => { if (coreOn) loadCore().then((q) => q.stopQwen(), () => {}); };
+export const stopGenerating = () => {
+  pcStop();
+  if (coreOn) loadCore().then((q) => q.stopEngine(), () => {});
+};
 
-/** Если локальная модель не взлетела — тихо переключаемся на облако. */
+/** Если локальная модель не взлетела — тихо переключаемся на сервер. */
 export function fallbackToCloud() {
-  if (cloudAvailable) select('cloud', { silent: true });
+  if (pcReady) select('pc', { silent: true });
+  else if (cloudAvailable) select('cloud', { silent: true });
 }
 
 /* ---------------------------------------------------------------- выбор */
 function select(id, { silent = false } = {}) {
   const prev = models().find((m) => m.id === st.selected);
-  if (prev && id !== prev.id && coreOn) {
+  if (prev && prev.engine === 'webllm' && id !== prev.id && coreOn) {
     // освобождаем видеопамять, когда уходим с модели
     delete st.infoById[prev.id];
-    loadCore().then((q) => q.unloadQwen(), () => {});
+    loadCore().then((q) => q.unloadEngine(), () => {});
   }
   st.selected = id;
   storage.set(LS_SEL, id);
   st.error = null;
-  st.status = 'idle';
+  st.status = id === 'pc' ? 'ready' : 'idle';
+  st.tps = null;
   if (id !== 'cloud' && !silent) preload();
   render();
 }
 
 function preload() {
-  if (!isLocalSelected()) return;
+  if (currentEntry()?.engine !== 'webllm') return;
   ensureModelLoaded().catch(() => { /* ошибку покажет значок; при первом вопросе — запасной путь через облако */ });
 }
 
 async function detectCached() {
   try {
     if (!('caches' in window) || !(await caches.has('webllm/model'))) return;
-    const ks = await (await caches.open('webllm/model')).keys();
-    if (ks.some((k) => k.url.includes('Qwen3-1.7B'))) st.cached.add('core');
-    if (ks.some((k) => k.url.includes('Qwen3-4B'))) st.cached.add('coremax');
+    const cache = await caches.open('webllm/model');
+    if (await fullyCached(cache, 'Qwen3-1.7B')) st.cached.add('core');
+    if (await fullyCached(cache, 'Qwen3-4B')) st.cached.add('coremax');
   } catch { /* ok */ }
 }
 
@@ -210,7 +244,8 @@ function renderProgress() {
 
 function itemHTML(m) {
   const sel = st.selected === m.id;
-  const off = !webgpuOk;
+  const local = m.engine === 'webllm';
+  const off = local && !webgpuOk;
   const badge = st.cached.has(m.id) ? '<span class="model-badge ok">скачана</span>' : '';
   const thinks = m.think ? '<span class="model-badge">размышляет</span>' : '';
   return (
@@ -221,23 +256,28 @@ function itemHTML(m) {
     `<span class="model-item-desc">${esc(m.description)}</span>` +
     (off
       ? '<span class="model-item-meta">Нужен браузер с WebGPU: Chrome или Edge на компьютере, Chrome на Android.</span>'
-      : `<span class="model-item-meta">${esc(m.paramsText)} параметров · первая загрузка ${esc(m.sizeText)}, потом из кэша</span>`) +
+      : `<span class="model-item-meta">${esc(m.paramsText)} параметров · ${local ? `первая загрузка ${esc(m.sizeText)}, потом из кэша` : 'без скачивания, нужна сеть'}</span>`) +
     `</span><span class="model-item-bar"></span></button>`
   );
 }
 
 function renderMenu() {
   const cloudSel = st.selected === 'cloud';
+  const cloud = !pcReady && cloudAvailable
+    ? `<button type="button" class="model-item${cloudSel ? ' selected' : ''}" role="option" aria-selected="${cloudSel}" data-id="cloud">` +
+      `<span class="model-radio"></span><span class="model-item-main">` +
+      `<span class="model-item-title"><b>Облако</b><span class="model-badge">через интернет</span></span>` +
+      `<span class="model-item-desc">Ничего не скачивается: сообщения уходят на сервер.</span></span></button>`
+    : '';
+  const remote = pcReady ? itemHTML(PC) : cloud;
+  const local = models().filter((m) => m.engine === 'webllm');
   ui.menu.innerHTML =
-    `<div class="model-menu-head">Модель</div>` +
-    `<div class="model-note">Модели Qwen работают <b>прямо в вашем браузере</b>: веса скачиваются один раз и остаются в кэше, сообщения никуда не уходят.</div>` +
-    models().map(itemHTML).join('') +
-    (cloudAvailable
-      ? `<div class="model-sep"></div>` +
-        `<button type="button" class="model-item${cloudSel ? ' selected' : ''}" role="option" aria-selected="${cloudSel}" data-id="cloud">` +
-        `<span class="model-radio"></span><span class="model-item-main">` +
-        `<span class="model-item-title"><b>Облако</b><span class="model-badge">через интернет</span></span>` +
-        `<span class="model-item-desc">Запасной вариант, если видеокарта не подходит: сообщения уходят на сервер.</span></span></button>`
+    (remote ? `<div class="model-menu-head">Без скачивания</div>${remote}` : '') +
+    (local.length
+      ? (remote ? '<div class="model-sep"></div>' : '') +
+        `<div class="model-menu-head">Скачать на устройство</div>` +
+        `<div class="model-note">Работают <b>прямо в вашем браузере</b>: скачиваются один раз, сообщения никуда не уходят.</div>` +
+        local.map(itemHTML).join('')
       : '') +
     `<div class="model-foot" id="model-foot"></div>`;
   renderMenuFooter();
@@ -248,6 +288,7 @@ function renderMenuFooter() {
   if (!f) return;
   const e = currentEntry();
   if (!e) { f.textContent = 'Режим «Облако»: сообщения уходят на сервер.'; return; }
+  if (e.engine === 'pc') { f.textContent = `Сообщения уходят на сервер part.ai.${st.tps ? ` · ${Math.round(st.tps)} ток/с` : ''}`; return; }
   const bits = [];
   if (st.status === 'error') bits.push(`ошибка загрузки: ${esc(st.error || '')}`);
   if (st.tps) bits.push(`${Math.round(st.tps)} ток/с на вашем устройстве`);
@@ -298,11 +339,13 @@ function buildUI() {
 export async function initModelUI() {
   loadSettings();
   buildUI();
+  pcReady = await pcAvailable();
   const saved = storage.get(LS_SEL);
   const ids = models().map((m) => m.id);
-  if (saved === 'cloud' && cloudAvailable) st.selected = 'cloud';
+  if (saved === 'cloud' && cloudAvailable && !pcReady) st.selected = 'cloud';
   else if (saved && ids.includes(saved)) st.selected = saved;
   else st.selected = ids[0] || 'cloud';
+  if (st.selected === 'pc') st.status = 'ready';
   await detectCached();
   st.booting = false;
   render();

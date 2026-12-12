@@ -1,9 +1,8 @@
 // Боковая панель: история чатов (поиск, переименование, удаление), открытие/закрытие.
 import { storage } from './storage.js';
 import * as store from './store.js';
-import { icon, logoMark } from './icons.js';
+import { icon } from './icons.js';
 import { h, $, groupLabel } from './ui-kit.js';
-import { openAbout } from './about.js';
 
 const root = document.documentElement;
 const isMobile = () => window.innerWidth < 900;
@@ -89,18 +88,18 @@ export function initSidebar(h2) {
   handlers = h2 || {};
   list = $('#chat-list');
   search = $('#chat-search');
-  $('#brand').innerHTML = `${logoMark(28)}<span>part<span class="dim">.ai</span></span>`;
-  $('#new-chat-btn').innerHTML = `${icon('plus', 18)}Новый чат`;
+  $('#brand').innerHTML = '<span>part<span class="dim">.ai</span></span>';
+  $('#new-chat-btn').innerHTML = `${icon('plus', 18)}<span class="sb-text">Новый чат</span>`;
   $('#search-ico').innerHTML = icon('search', 16);
   $('#sb-close').innerHTML = icon('sidebar', 20);
-  $('#toggle-btn').innerHTML = icon('menu', 22);
+  $('#toggle-btn').innerHTML = icon('sidebar', 20);
   $('#top-new').innerHTML = icon('compose', 20);
-  $('#about-btn').innerHTML = `${icon('info', 17)}О проекте`;
 
   $('#toggle-btn').addEventListener('click', toggleSidebar);
-  $('#sb-close').addEventListener('click', () => setSidebar(false));
+  $('#sb-close').addEventListener('click', toggleSidebar);
+  // в свёрнутой полосе от поиска остаётся только значок: по нажатию раскрываем панель
+  $('.sb-search').addEventListener('click', () => { if (!sidebarOpen()) { setSidebar(true); search.focus(); } });
   $('#scrim').addEventListener('click', () => setSidebar(false));
-  $('#about-btn').addEventListener('click', () => { closeSidebarOnMobile(); openAbout(); });
   const fresh = () => { handlers.onNew && handlers.onNew(); closeSidebarOnMobile(); };
   $('#new-chat-btn').addEventListener('click', fresh);
   $('#top-new').addEventListener('click', fresh);

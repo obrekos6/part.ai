@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "phone": "vite --mode phone --host --port 5181 --strictPort",
     "build": "vite build",
     "preview": "vite preview"
   },

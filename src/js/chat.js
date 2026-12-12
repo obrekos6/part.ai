@@ -1,32 +1,21 @@
 // Чат: отправка сообщений, потоковый вывод ответа (локальная модель или облако), история, копирование, повтор.
 import * as store from './store.js';
-import { icon, logoMark } from './icons.js';
+import { icon } from './icons.js';
 import { h, $, toast, copyText, flashButton } from './ui-kit.js';
 import { splitBlocks, renderMarkdown } from './markdown.js';
 import { highlight } from './highlight.js';
 import { openPreview, isPreviewable } from './preview.js';
 import {
   isLocalSelected, currentEntry, ensureModelLoaded, generate, stopGenerating, fallbackToCloud, cloudAvailable,
-  labelOf, onModelState, modelState,
+  labelOf,
 } from './model-ui.js';
 import { safetyReply } from './llm/guard.js';
-import { auroraIdle, waveStart, waveEnd, auroraPulse } from './aurora.js';
+import { auroraState, auroraPulse, auroraType, waveStart } from './aurora.js';
 
 const ASK_AI_URL = 'https://ymgxlmeqtpyfgxvcclun.supabase.co/functions/v1/ask-ai';
 const MAX_HISTORY = 20;
 
-const SUGGESTIONS = [
-  'Объясни простыми словами, как работает интернет',
-  'Напиши игру «Змейка» на HTML',
-  'Составь план изучения английского на 3 месяца',
-  'Помоги написать вежливое письмо',
-  'Сравни Python и JavaScript для новичка',
-  'Придумай название для кофейни',
-  'Сделай HTML-страницу с калькулятором',
-  'Что ты умеешь?',
-];
-
-let stage, scroll, thread, input, form, sendBtn, toBottom, titleEl, welcomeSub;
+let stage, scroll, thread, input, form, sendBtn, toBottom, titleEl;
 let stick = true;
 let run = null; // текущая генерация: {stopped, abort, promise}
 
@@ -60,6 +49,36 @@ function makeCode(seg) {
   return h('div', { class: 'code' }, head, h('pre', {}, h('code', { html: highlight(seg.code, seg.lang) })));
 }
 
+const FADE_MS = 550;
+
+/** Новые буквы ответа проявляются плавно. Разметка пересобирается на каждом куске, поэтому «возраст» текста
+ *  помним в marks и продолжаем анимацию с того же места (отрицательная задержка). */
+function fadeIn(root, offset, marks) {
+  const now = performance.now();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  let pos = offset;
+  for (let node of texts) {
+    const end = pos + node.length;
+    for (const m of marks) {
+      if (m.end <= pos) continue;
+      const cut = Math.min(end, m.end) - pos;
+      const rest = cut < node.length ? node.splitText(cut) : null;
+      const age = now - m.at;
+      if (age < FADE_MS) {
+        const span = h('span', { class: 'fd', style: `animation-delay:${-Math.round(age)}ms` });
+        node.replaceWith(span);
+        span.append(node);
+      }
+      pos += cut;
+      if (!rest) break;
+      node = rest;
+    }
+    pos = end;
+  }
+}
+
 function createUser(msg) {
   return h('article', { class: 'msg user', dataset: { id: msg.id } }, h('div', { class: 'bubble', text: msg.content }));
 }
@@ -68,7 +87,7 @@ function createBot(msg) {
   const el = h('article', { class: 'msg bot', dataset: { id: msg ? msg.id : '' } });
   const body = h('div', { class: 'bot-body' });
   el.append(body);
-  const view = { el, body, nodes: [], think: null, status: null, foot: null, caret: null };
+  const view = { el, body, nodes: [], marks: [], think: null, status: null, foot: null, caret: null };
 
   // null — убрать; '' — только крутящийся индикатор; строка — индикатор и пояснение (например, загрузка модели)
   view.setStatus = (text, progress) => {
@@ -102,14 +121,23 @@ function createBot(msg) {
 
   view.setText = (text, streaming) => {
     const segs = splitBlocks(text);
+    let offset = 0; // сколько букв обычного текста было до этого куска
     for (let i = 0; i < segs.length; i++) {
       const sg = segs[i];
       const key = sg.type === 'text' ? `t:${sg.content}` : `c:${sg.lang}|${sg.file}|${sg.closed}|${sg.code}`;
-      if (view.nodes[i] && view.nodes[i].key === key) continue;
+      if (view.nodes[i] && view.nodes[i].key === key) { offset += view.nodes[i].len; continue; }
       const node = sg.type === 'text' ? makeText(sg.content) : makeCode(sg);
+      const len = sg.type === 'text' ? node.textContent.length : 0;
+      // история открывается сразу (marks пуст и streaming выключен), живой ответ проявляется
+      if (len && (streaming || view.marks.length)) {
+        const known = view.marks.length ? view.marks[view.marks.length - 1].end : 0;
+        if (offset + len > known) view.marks.push({ end: offset + len, at: performance.now() });
+        fadeIn(node, offset, view.marks);
+      }
       if (view.nodes[i]) view.nodes[i].el.replaceWith(node);
       else body.append(node);
-      view.nodes[i] = { key, el: node };
+      view.nodes[i] = { key, el: node, len };
+      offset += len;
     }
     while (view.nodes.length > segs.length) view.nodes.pop().el.remove();
     if (streaming) {
@@ -145,16 +173,8 @@ function createBot(msg) {
       re.addEventListener('click', () => { regenerate(m.id); });
       foot.append(re);
     }
-    const meta = m.meta || {};
-    const bits = [];
-    if (meta.model) bits.push(meta.model);
-    bits.push(meta.source === 'cloud' ? 'облако' : 'в вашем браузере');
-    if (meta.tps) bits.push(`${Math.round(meta.tps)} ток/с`);
-    if (meta.stopped) bits.push('остановлено');
-    foot.append(h('span', { class: 'meta', text: bits.join(' · ') }));
     el.append(foot);
     view.foot = foot;
-    if (isLast) el.append(h('p', { class: 'disclaimer', text: 'part.ai — небольшая нейросеть и может ошибаться. Проверяйте важное.' }));
   };
 
   if (msg) {
@@ -217,9 +237,9 @@ async function stopRun() {
 }
 
 async function reply(chat) {
-  document.querySelectorAll('.act[data-act="regen"], .disclaimer').forEach((b) => b.remove());
-  const firstReply = !chat.messages.some((m) => m.role === 'assistant');
-  if (firstReply) waveStart();
+  document.querySelectorAll('.act[data-act="regen"]').forEach((b) => b.remove());
+  if (!chat.messages.some((m) => m.role === 'assistant')) waveStart();
+  auroraState('think');
   const view = createBot(null);
   thread.append(view.el);
   stick = true;
@@ -249,7 +269,7 @@ async function reply(chat) {
     const onThink = (t) => { if (!thinkStart) thinkStart = performance.now(); think += t; schedule(); };
     const onText = (t) => {
       if (thinkStart && !thinkSecs) thinkSecs = (performance.now() - thinkStart) / 1000;
-      if (!text) view.setStatus(null);
+      if (!text) { view.setStatus(null); auroraState('answer'); }
       text += t;
       auroraPulse(0.17);
       schedule();
@@ -269,7 +289,12 @@ async function reply(chat) {
             ctl.loading = true;
             await ensureModelLoaded((p) => {
               const name = labelOf(p.entry);
-              if (p.phase === 'download') view.setStatus(`Загружаю модель ${name} — один раз`, p.total ? p.loaded / p.total : 0);
+              if (p.phase === 'download') {
+                const share = p.total ? p.loaded / p.total : 0;
+                // библиотека сообщает о прогрессе только после каждой целиком скачанной части, поэтому поначалу долго 0%
+                const note = share ? '' : ' (первые проценты появятся после первой части)';
+                view.setStatus(`Загружаю модель ${name}, ${p.entry.sizeText}, один раз · ${Math.round(share * 100)}%${note}`, share);
+              }
               else if (p.phase === 'cache') view.setStatus(`Открываю ${name} из кэша`);
               else view.setStatus(`Запускаю ${name}`);
             });
@@ -277,7 +302,7 @@ async function reply(chat) {
             console.warn('Локальная модель не загрузилась:', err);
             if (!cloudAvailable) throw new Error(`Не удалось загрузить модель: ${(err && err.message) || err}`);
             fallbackToCloud();
-            useCloud = true;
+            useCloud = !isLocalSelected();
           } finally {
             ctl.loading = false;
           }
@@ -306,7 +331,7 @@ async function reply(chat) {
         ctl.done = true;
         const msg = (err && err.message) || String(err);
         view.setError(text ? `Ответ прервался: ${msg}` : msg, () => reply(chat));
-        if (!text) { run = null; waveEnd(); setBusy(false); return; }
+        if (!text) { run = null; auroraState('idle'); setBusy(false); return; }
       }
     }
 
@@ -325,10 +350,11 @@ async function reply(chat) {
       const m = store.addMessage(chat, { role: 'assistant', content: text, think: think || undefined, meta: { model, source, tps: tps || undefined, stopped: ctl.stopped || undefined, thinkSecs: thinkSecs || undefined } });
       view.el.dataset.id = m.id;
       view.setFoot(m, true);
+      view.foot.classList.add('appear');
     }
     follow();
     if (run === ctl) run = null;
-    waveEnd();
+    auroraState('idle');
     setBusy(false);
   })();
   return ctl.promise;
@@ -350,8 +376,15 @@ async function send(text) {
   if (run) await stopRun();
   const chat = store.ensureActive();
   const um = store.addMessage(chat, { role: 'user', content: text });
+  // на компьютере поле ввода переезжает из центра вниз — плавно, а не скачком
+  const from = form.getBoundingClientRect().top;
   setEmpty(false);
+  const shift = from - form.getBoundingClientRect().top;
+  if (shift && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    form.animate([{ transform: `translateY(${shift}px)` }, { transform: 'none' }], { duration: 550, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+  }
   const u = createUser(um);
+  u.classList.add('appear');
   thread.append(u);
   stick = true;
   scroll.scrollTop = scroll.scrollHeight;
@@ -361,7 +394,6 @@ async function send(text) {
 /* ───────────────────────────── экраны ───────────────────────────── */
 function setEmpty(on) {
   stage.classList.toggle('is-empty', on);
-  auroraIdle(on);
   toBottom.hidden = true;
   const chat = store.active();
   titleEl.textContent = on || !chat ? '' : chat.title;
@@ -373,8 +405,6 @@ export async function showChat(id) {
   thread.innerHTML = '';
   if (!chat || !chat.messages.length) {
     setEmpty(true);
-    drawSuggestions();
-    drawRecent();
     return;
   }
   chat.messages.forEach((m, i) => {
@@ -390,60 +420,10 @@ export async function showChat(id) {
 
 export const newChat = async () => { await showChat(null); input.focus(); };
 
-function drawSuggestions() {
-  const box = $('#suggestions');
-  box.innerHTML = '';
-  [...SUGGESTIONS].sort(() => Math.random() - 0.5).slice(0, 4).forEach((t, i) => {
-    const b = h('button', { class: 'chip', type: 'button', text: t, style: `animation-delay:${0.08 * i + 0.15}s` });
-    b.addEventListener('click', () => { send(t); });
-    box.append(b);
-  });
-}
-
-const ago = (ts) => {
-  const m = Math.round((Date.now() - ts) / 60000);
-  if (m < 1) return 'только что';
-  if (m < 60) return `${m} мин. назад`;
-  const hh = Math.round(m / 60);
-  if (hh < 24) return `${hh} ч. назад`;
-  const d = Math.round(hh / 24);
-  if (d === 1) return 'вчера';
-  if (d < 7) return `${d} дн. назад`;
-  return new Date(ts).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
-};
-
-/** Недавние чаты под полем ввода на пустом экране (на компьютере). */
-function drawRecent() {
-  const box = $('#recent');
-  if (!box) return;
-  box.innerHTML = '';
-  const cs = store.chats().filter((x) => x.messages.length).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
-  if (!cs.length) return;
-  box.append(h('div', { class: 'recent-head' }, h('span', { text: 'Недавние чаты' })));
-  for (const x of cs) {
-    const b = h('button', { class: 'rc', type: 'button' }, h('span', { class: 'rc-t', text: x.title }), h('span', { class: 'rc-d', text: ago(x.updatedAt) }));
-    b.addEventListener('click', () => showChat(x.id));
-    box.append(b);
-  }
-}
-
-function drawWelcome() {
-  const s = modelState();
-  const e = currentEntry();
-  let t;
-  if (s.booting) t = '';
-  else if (!e) t = 'Облачная модель: сообщения отправляются на сервер.';
-  else if (s.status === 'loading') t = `Загружаю модель ${labelOf(e)}: ${Math.round(s.progress * 100)}% — это один раз, потом из кэша.`;
-  else if (s.status === 'error') t = `Не удалось загрузить модель: ${s.error || ''}`;
-  else t = `${labelOf(e)} работает прямо в вашем браузере — сообщения не покидают устройство.`;
-  welcomeSub.textContent = t;
-}
-
 /* ───────────────────────────── запуск ───────────────────────────── */
 export function initChat() {
   stage = $('#stage'); scroll = $('#scroll'); thread = $('#thread'); input = $('#message-input'); form = $('#chat-form');
-  sendBtn = $('#send-btn'); toBottom = $('#to-bottom'); titleEl = $('#topbar-title'); welcomeSub = $('#welcome-sub');
-  $('#welcome-logo').innerHTML = logoMark(64);
+  sendBtn = $('#send-btn'); toBottom = $('#to-bottom'); titleEl = $('#topbar-title');
   toBottom.innerHTML = icon('arrowDown', 19);
   refreshSend();
   const mainEl = $('#main');
@@ -457,7 +437,7 @@ export function initChat() {
 
   const coarse = window.matchMedia('(pointer: coarse)').matches;
   const autosize = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 200)}px`; };
-  input.addEventListener('input', () => { autosize(); refreshSend(); auroraPulse(0.07); });
+  input.addEventListener('input', () => { autosize(); refreshSend(); auroraType(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse) {
       e.preventDefault();
@@ -491,8 +471,6 @@ export function initChat() {
   });
 
   document.addEventListener('part-ai-ask', (e) => { if (e.detail && e.detail.text) send(e.detail.text); });
-  onModelState(drawWelcome);
-  drawWelcome();
   store.onChange(() => { const c = store.active(); if (c && !isEmpty()) titleEl.textContent = c.title; });
 
   // открываем последний активный чат или пустой экран
