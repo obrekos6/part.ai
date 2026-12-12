@@ -5,6 +5,9 @@ on:
     branches:
       - master  # или main, если переименовал
 
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build
