@@ -12,8 +12,10 @@ function close() {
   if (!sheet) return;
   const el = sheet;
   sheet = null;
+  const pn = el.querySelector('.sheet-panel');
+  if (pn) pn.style.transform = '';
   el.classList.remove('open');
-  setTimeout(() => el.remove(), 260);
+  setTimeout(() => el.remove(), 420);
 }
 
 function open() {
@@ -22,11 +24,12 @@ function open() {
   const entry = currentEntry();
   const s = getSettings();
 
-  const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Стиль ответа' });
+  const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Стиль ответа', style: `--k:${styleIndex(s.creativity)}` }, h('i', { class: 'thumb' }));
   STYLES.forEach(([name, val], i) => {
     const b = h('button', { type: 'button', role: 'radio', class: i === styleIndex(s.creativity) ? 'on' : '', text: name });
     b.addEventListener('click', () => {
       setSettings({ creativity: val });
+      seg.style.setProperty('--k', i);
       seg.querySelectorAll('button').forEach((x, k) => { x.classList.toggle('on', k === i); x.setAttribute('aria-checked', String(k === i)); });
     });
     seg.append(b);
@@ -68,6 +71,33 @@ function open() {
     else if (t.dataset.act === 'theme') setTimeout(() => document.getElementById('theme-toggle').click(), 120);
   });
   document.body.appendChild(sheet);
+
+  // потяните шторку вниз, чтобы закрыть: она следует за пальцем, а при отпускании либо улетает, либо пружинит обратно
+  const backdrop = sheet.querySelector('.sheet-backdrop');
+  let y0 = 0, dy = 0, t0 = 0, drag = false;
+  panel.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    drag = true; y0 = e.clientY; t0 = performance.now(); dy = 0;
+    panel.setPointerCapture(e.pointerId);
+    panel.style.transition = 'none';
+  });
+  panel.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    dy = Math.max(0, e.clientY - y0);
+    panel.style.transform = `translateY(${dy}px)`;
+    backdrop.style.opacity = String(Math.max(0, 1 - dy / panel.offsetHeight));
+  });
+  const release = () => {
+    if (!drag) return;
+    drag = false;
+    panel.style.transition = '';
+    const v = dy / Math.max(1, performance.now() - t0);
+    backdrop.style.opacity = '';
+    if (dy > 90 || v > 0.6) close();
+    else panel.style.transform = '';
+  };
+  panel.addEventListener('pointerup', release);
+  panel.addEventListener('pointercancel', release);
   requestAnimationFrame(() => sheet && sheet.classList.add('open'));
 }
 

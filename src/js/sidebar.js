@@ -13,7 +13,17 @@ let confirmId = null;
 let confirmTimer = 0;
 
 export const sidebarOpen = () => root.getAttribute('data-sb') === 'open';
+let seen = null;
+let enterTimer = 0;
+function playEnter() {
+  if (!list) return;
+  list.classList.add('enter');
+  clearTimeout(enterTimer);
+  enterTimer = setTimeout(() => list.classList.remove('enter'), 1100);
+}
+
 export function setSidebar(open) {
+  if (open) playEnter();
   root.setAttribute('data-sb', open ? 'open' : 'closed');
   if (!isMobile()) storage.set('part-ai-sidebar', open ? 'visible' : 'hidden');
 }
@@ -37,17 +47,20 @@ export function renderList() {
     return;
   }
   let group = '';
+  let n = 0;
   for (const c of all) {
     const g = groupLabel(c.updatedAt);
     if (g !== group) { group = g; list.append(h('div', { class: 'sb-group', text: g })); }
     const confirm = confirmId === c.id;
-    const item = h('div', { class: `chat-item${c.id === activeId ? ' active' : ''}${confirm ? ' confirm' : ''}`, dataset: { id: c.id } },
+    const item = h('div', { class: `chat-item${c.id === activeId ? ' active' : ''}${confirm ? ' confirm' : ''}`, dataset: { id: c.id }, style: `--i:${Math.min(n++, 14)}` },
       h('button', { class: 'chat-open', type: 'button', title: c.title, text: c.title, 'data-act': 'open' }),
       h('div', { class: 'chat-tools' },
         confirm ? null : h('button', { class: 'chat-tool', type: 'button', 'data-act': 'rename', title: 'Переименовать', 'aria-label': 'Переименовать', html: icon('pencil', 15) }),
         h('button', { class: 'chat-tool del', type: 'button', 'data-act': 'delete', title: 'Удалить', 'aria-label': 'Удалить', html: confirm ? `${icon('trash', 14)}Удалить?` : icon('trash', 15) })));
+    if (seen && !q && !seen.has(c.id)) item.classList.add('fresh');
     list.append(item);
   }
+  if (!q) seen = new Set(all.map((c) => c.id));
 }
 
 function startRename(item) {
@@ -106,8 +119,13 @@ export function initSidebar(h2) {
         clearTimeout(confirmTimer);
         confirmId = null;
         const wasActive = store.activeId() === id;
-        store.remove(id);
-        if (wasActive && handlers.onActiveRemoved) handlers.onActiveRemoved();
+        item.style.height = `${item.offsetHeight}px`;
+        void item.offsetHeight;
+        item.classList.add('removing');
+        setTimeout(() => {
+          store.remove(id);
+          if (wasActive && handlers.onActiveRemoved) handlers.onActiveRemoved();
+        }, 260);
       } else {
         confirmId = id;
         clearTimeout(confirmTimer);
@@ -132,4 +150,5 @@ export function initSidebar(h2) {
   });
   store.onChange(renderList);
   renderList();
+  playEnter();
 }

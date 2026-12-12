@@ -68,8 +68,8 @@ export async function copyText(text) {
 export function flashButton(btn, okIcon = 'check') {
   const old = btn.innerHTML;
   btn.innerHTML = icon(okIcon, 16);
-  btn.classList.add('ok');
-  setTimeout(() => { btn.innerHTML = old; btn.classList.remove('ok'); }, 1300);
+  btn.classList.add('ok', 'swap');
+  setTimeout(() => { btn.innerHTML = old; btn.classList.remove('ok'); btn.classList.add('swap'); setTimeout(() => btn.classList.remove('swap'), 400); }, 1300);
 }
 
 export function groupLabel(ts, now = Date.now()) {

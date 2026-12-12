@@ -10,7 +10,7 @@ import {
   labelOf, onModelState, modelState,
 } from './model-ui.js';
 import { safetyReply } from './llm/guard.js';
-import { auroraIdle, waveStart, waveEnd } from './aurora.js';
+import { auroraIdle, waveStart, waveEnd, auroraPulse } from './aurora.js';
 
 const ASK_AI_URL = 'https://ymgxlmeqtpyfgxvcclun.supabase.co/functions/v1/ask-ai';
 const MAX_HISTORY = 20;
@@ -28,6 +28,8 @@ const SUGGESTIONS = [
 
 let stage, scroll, thread, input, form, sendBtn, toBottom, titleEl, welcomeSub;
 let stick = true;
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const PLACEHOLDERS = ['Спросить part.ai', 'Попроси написать стихотворение', 'Попроси сделать HTML-страницу', 'Расскажи, как прошёл день', 'Спроси что угодно'];
 let run = null; // текущая генерация: {stopped, abort, promise}
 
 const isEmpty = () => stage.classList.contains('is-empty');
@@ -190,7 +192,7 @@ function createBot(msg) {
     foot.append(copy);
     if (isLast) {
       const re = h('button', { class: 'act', type: 'button', 'data-act': 'regen', title: 'Ответить заново', 'aria-label': 'Ответить заново', html: icon('refresh', 16) });
-      re.addEventListener('click', () => regenerate(m.id));
+      re.addEventListener('click', () => { re.firstElementChild.classList.add('spin'); regenerate(m.id); });
       foot.append(re);
     }
     const meta = m.meta || {};
@@ -250,9 +252,10 @@ function setBusy(on) {
 function refreshSend(busy = !!run) {
   const has = input.value.trim().length > 0;
   const stop = busy && !has;
+  const wasOff = sendBtn.disabled;
   sendBtn.classList.toggle('stop', stop);
-  sendBtn.innerHTML = icon(stop ? 'stop' : 'arrowUp', stop ? 20 : 19);
   sendBtn.disabled = !busy && !has;
+  if (wasOff && !sendBtn.disabled) { sendBtn.classList.remove('pop'); void sendBtn.offsetWidth; sendBtn.classList.add('pop'); }
   sendBtn.setAttribute('aria-label', stop ? 'Остановить' : 'Отправить');
 }
 
@@ -299,6 +302,7 @@ async function reply(chat) {
       if (thinkStart && !thinkSecs) thinkSecs = (performance.now() - thinkStart) / 1000;
       if (!text) view.setStatus(null);
       text += t;
+      auroraPulse(0.17);
       schedule();
     };
 
@@ -390,14 +394,35 @@ async function regenerate(botId) {
   await reply(chat);
 }
 
-async function send(text) {
+/** Сообщение «вылетает» из поля ввода на своё место в ленте. */
+function flyIn(u, from) {
+  const b = u.querySelector('.bubble');
+  if (!b || !from || reduceMotion) return;
+  const to = b.getBoundingClientRect();
+  const dx = from.right - to.right;
+  const dy = from.bottom - to.bottom - 6;
+  b.style.transformOrigin = '100% 100%';
+  b.animate(
+    [{ transform: `translate(${dx}px, ${dy}px) scale(0.86)`, opacity: 0.2 }, { transform: 'none', opacity: 1 }],
+    { duration: 600, easing: 'cubic-bezier(0.2, 0.85, 0.25, 1.05)' },
+  );
+}
+
+async function send(text, from) {
   if (run) await stopRun();
   const chat = store.ensureActive();
   const um = store.addMessage(chat, { role: 'user', content: text });
+  if (isEmpty() && !reduceMotion) {
+    stage.classList.add('leaving');
+    await sleep(230);
+    stage.classList.remove('leaving');
+  }
   setEmpty(false);
-  thread.append(createUser(um));
+  const u = createUser(um);
+  thread.append(u);
   stick = true;
   scroll.scrollTop = scroll.scrollHeight;
+  flyIn(u, from);
   await reply(chat);
 }
 
@@ -437,7 +462,7 @@ function drawSuggestions() {
   box.innerHTML = '';
   [...SUGGESTIONS].sort(() => Math.random() - 0.5).slice(0, 4).forEach((t, i) => {
     const b = h('button', { class: 'chip', type: 'button', text: t, style: `animation-delay:${0.08 * i + 0.15}s` });
-    b.addEventListener('click', () => { send(t); });
+    b.addEventListener('click', () => { send(t, b.getBoundingClientRect()); });
     box.append(b);
   });
 }
@@ -458,11 +483,16 @@ function drawWelcome() {
 export function initChat() {
   stage = $('#stage'); scroll = $('#scroll'); thread = $('#thread'); input = $('#message-input'); form = $('#chat-form');
   sendBtn = $('#send-btn'); toBottom = $('#to-bottom'); titleEl = $('#topbar-title'); welcomeSub = $('#welcome-sub');
-  $('#welcome-logo').innerHTML = logoMark(60);
+  $('#welcome-logo').innerHTML = logoMark(64);
+  splitWords($('#welcome-title'));
+  initPlaceholder();
   toBottom.innerHTML = icon('arrowDown', 19);
+  sendBtn.innerHTML = `<span class="s-ico s-arrow">${icon('arrowUp', 19)}</span><span class="s-ico s-stop">${icon('stop', 20)}</span>`;
   refreshSend();
+  const mainEl = $('#main');
 
   scroll.addEventListener('scroll', () => {
+    mainEl.classList.toggle('scrolled', scroll.scrollTop > 4);
     stick = nearBottom();
     toBottom.hidden = stick || isEmpty();
   }, { passive: true });
@@ -470,7 +500,18 @@ export function initChat() {
 
   const coarse = window.matchMedia('(pointer: coarse)').matches;
   const autosize = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 200)}px`; };
-  input.addEventListener('input', () => { autosize(); refreshSend(); });
+  let kickAt = 0;
+  input.addEventListener('input', () => {
+    autosize();
+    refreshSend();
+    auroraPulse(0.07);
+    const now = performance.now();
+    if (now - kickAt > 140) {
+      kickAt = now;
+      const mk = document.querySelector('#welcome-logo .mk');
+      if (mk) { mk.classList.remove('kick'); void mk.offsetWidth; mk.classList.add('kick'); }
+    }
+  });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse) {
       e.preventDefault();
@@ -485,10 +526,12 @@ export function initChat() {
       else { form.classList.add('shake'); setTimeout(() => form.classList.remove('shake'), 380); }
       return;
     }
+    const from = input.getBoundingClientRect();
     input.value = '';
     autosize();
     refreshSend();
-    send(text);
+    if (navigator.vibrate) navigator.vibrate(8);
+    send(text, from);
     if (!coarse) input.focus();
   });
 
@@ -504,4 +547,31 @@ export function initChat() {
   // открываем последний активный чат или пустой экран
   const a = store.active();
   showChat(a ? a.id : null);
+}
+
+/** Заголовок приветствия: каждое слово появляется со своей задержкой (из размытия, снизу вверх). */
+function splitWords(el) {
+  const words = el.textContent.trim().split(/\s+/);
+  el.setAttribute('aria-label', el.textContent.trim());
+  el.innerHTML = words.map((w, i) => `<span class="w" style="--i:${i}" aria-hidden="true">${w}</span>`).join(' ');
+}
+
+/** Подсказка в поле ввода: фразы по очереди сменяют друг друга. */
+function initPlaceholder() {
+  const ph = $('#ph');
+  let i = 0;
+  ph.textContent = PLACEHOLDERS[0];
+  input.addEventListener('input', () => ph.classList.toggle('hide', !!input.value));
+  if (reduceMotion) return;
+  setInterval(() => {
+    if (input.value || document.hidden || !isEmpty()) return;
+    ph.classList.add('out');
+    setTimeout(() => {
+      i = (i + 1) % PLACEHOLDERS.length;
+      ph.textContent = PLACEHOLDERS[i];
+      ph.classList.remove('out');
+      ph.classList.add('in');
+      requestAnimationFrame(() => requestAnimationFrame(() => ph.classList.remove('in')));
+    }, 260);
+  }, 4200);
 }

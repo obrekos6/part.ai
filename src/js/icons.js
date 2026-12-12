@@ -1,3 +1,5 @@
+import logoUrl from '../assets/logo-p.png';
+
 // Иконки (в стиле Lucide): строки с путями, оборачиваются в <svg> функцией icon().
 
 const P = {
@@ -40,7 +42,7 @@ export function icon(name, size = 18, extra = '') {
   return `<svg class="i ${extra}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
 }
 
-/** Логотип part.ai: переливающийся шар (градиент медленно вращается, см. .orb в style.css). */
+/** Логотип part.ai: буква «p» на бумажной плитке и фиолетовая точка, которая живёт отдельно (дышит, прыгает, падает при запуске). */
 export function logoMark(size = 28) {
-  return `<span class="orb" style="--s:${size}px" aria-hidden="true"></span>`;
+  return `<span class="mk" style="--s:${size}px" aria-hidden="true"><img src="${logoUrl}" alt="" draggable="false"><i class="dot"></i></span>`;
 }

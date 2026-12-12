@@ -8,9 +8,6 @@
 .model-pill .model-chev { color: var(--muted); transition: transform 0.2s ease; }
 .model-pill[aria-expanded='true'] .model-chev { transform: rotate(180deg); }
 .model-bar { position: absolute; left: 14px; right: 14px; bottom: 3px; height: 2px; border-radius: 2px; background: var(--accent); transform-origin: left center; transform: scaleX(0); transition: transform 0.15s linear; }
-body.wave .model-pill .model-sub, body.wave .model-pill .model-chev { color: rgba(255, 255, 255, 0.78); }
-[data-theme='light'] body.wave .model-pill, [data-theme='light'] body.wave .model-pill .model-sub, [data-theme='light'] body.wave .model-pill .model-chev { color: var(--text); }
-
 .model-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--muted); }
 .model-dot.ready { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 24%, transparent); }
 .model-dot.loading { background: var(--accent); animation: modelPulse 1s ease-in-out infinite; }
