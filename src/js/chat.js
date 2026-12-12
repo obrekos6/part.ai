@@ -16,14 +16,14 @@ const ASK_AI_URL = 'https://ymgxlmeqtpyfgxvcclun.supabase.co/functions/v1/ask-ai
 const MAX_HISTORY = 20;
 
 const SUGGESTIONS = [
-  'Расскажи анекдот',
-  'Напиши стихотворение про осень',
-  'Сделай HTML-страницу с кнопкой',
-  'Расскажи короткую историю',
-  'Что ты умеешь?',
-  'Загадай загадку',
+  'Объясни простыми словами, как работает интернет',
+  'Напиши игру «Змейка» на HTML',
+  'Составь план изучения английского на 3 месяца',
+  'Помоги написать вежливое письмо',
+  'Сравни Python и JavaScript для новичка',
   'Придумай название для кофейни',
-  'Подбодри меня',
+  'Сделай HTML-страницу с калькулятором',
+  'Что ты умеешь?',
 ];
 
 let stage, scroll, thread, input, form, sendBtn, toBottom, titleEl, welcomeSub;
@@ -490,6 +490,7 @@ export function initChat() {
     if (e.key === '/' && document.activeElement === document.body) { e.preventDefault(); input.focus(); }
   });
 
+  document.addEventListener('part-ai-ask', (e) => { if (e.detail && e.detail.text) send(e.detail.text); });
   onModelState(drawWelcome);
   drawWelcome();
   store.onChange(() => { const c = store.active(); if (c && !isEmpty()) titleEl.textContent = c.title; });

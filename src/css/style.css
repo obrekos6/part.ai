@@ -366,6 +366,8 @@ body.safari-fallback, body.safari-fallback .sidebar, body.safari-fallback .main,
   .stage.is-empty .recent:empty { display: none; }
 }
 @media (max-width: 899px) { .recent { display: none !important; } }
+.pv-err { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 16px; background: var(--bg-side); border: 1px solid var(--border-2); box-shadow: var(--shadow-pop); font-size: 13.5px; color: var(--text); }
+.pv-err-t { flex: 1; min-width: 160px; line-height: 1.4; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }

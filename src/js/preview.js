@@ -22,6 +22,26 @@ function buildDoc(lang, code) {
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body style="${base};padding:16px"><div id="app"></div><script>try{${code.replace(/<\/script/gi, '<\\/script')}}catch(e){document.body.insertAdjacentHTML('beforeend','<pre style="color:#c00;white-space:pre-wrap">'+String(e)+'</pre>')}<\/script></body></html>`;
 }
 
+// Перехватываем ошибки кода внутри предпросмотра: человек видит, что именно сломалось, и может одним нажатием попросить модель исправить.
+const SPY = "<script>(function(){function r(m){try{parent.postMessage({partai:'err',m:String(m).slice(0,300)},'*')}catch(e){}}window.addEventListener('error',function(e){r((e.message||'ошибка')+(e.lineno?' (строка '+e.lineno+')':''))});window.addEventListener('unhandledrejection',function(e){r(e.reason)});})();<\/script>";
+const withSpy = (doc) => (/<head[^>]*>/i.test(doc) ? doc.replace(/<head[^>]*>/i, (m) => m + SPY) : SPY + doc);
+
+function showError(msg) {
+  const body = $('#pv-body');
+  if (!body || body.querySelector('.pv-err')) return;
+  const box = h('div', { class: 'pv-err' },
+    h('span', { class: 'pv-err-t', text: `Ошибка в коде: ${msg}` }),
+    h('button', { class: 'btn', type: 'button', text: 'Попросить исправить' }));
+  box.lastChild.addEventListener('click', () => {
+    document.dispatchEvent(new CustomEvent('part-ai-ask', { detail: { text: `Код «${state.file}» выдаёт ошибку в браузере: ${msg}. Исправь и выдай полный исправленный код одним блоком.` } }));
+    box.remove();
+  });
+  body.append(box);
+}
+window.addEventListener('message', (e) => {
+  if (e.data && e.data.partai === 'err' && el && !el.hidden) showError(e.data.m);
+});
+
 function ensure() {
   if (el) return el;
   el = $('#preview');
@@ -54,7 +74,7 @@ function draw() {
     return;
   }
   const frame = h('iframe', { title: 'Предпросмотр', sandbox: 'allow-scripts allow-forms allow-modals allow-popups', referrerpolicy: 'no-referrer' });
-  frame.srcdoc = buildDoc(state.lang, state.code);
+  frame.srcdoc = withSpy(buildDoc(state.lang, state.code));
   body.append(frame);
 }
 

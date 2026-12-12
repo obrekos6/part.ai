@@ -1,42 +1,33 @@
-// Выбор модели в шапке сайта: свои маленькие модели part-mini (v1–v5) работают прямо в браузере,
-// «Облако» — прежняя большая модель через интернет. Здесь же — загрузка весов и настройки.
+// Выбор модели в шапке: Core и Core Max (Qwen3 работает прямо в браузере на видеокарте, WebGPU) и «Облако» (запасной вариант).
+// Здесь же загрузка весов и настройки ответа.
 
-import { LocalModelClient } from './llm/client.js';
 import { storage } from './storage.js';
 import { icon } from './icons.js';
-import { esc, ruPlural, fmtBytes } from './ui-kit.js';
+import { esc } from './ui-kit.js';
 import '../css/model-ui.css';
 
-/* Core (Qwen в браузере через WebGPU) недоступна в песочнице: там запрещены запросы на другие серверы */
+/* в сборке для песочницы (VITE_NO_CLOUD=1) облако и Qwen недоступны: запросы на другие серверы запрещены */
+export const cloudAvailable = import.meta.env.VITE_NO_CLOUD !== '1';
 const coreOn = import.meta.env.VITE_NO_CLOUD !== '1';
-const loadCore = () => (coreOn ? import('./qwen.js') : Promise.reject(new Error('Core недоступна в этой сборке')));
+const loadCore = () => (coreOn ? import('./qwen.js') : Promise.reject(new Error('Qwen недоступна в этой сборке')));
+const LS_SEL = 'part-ai-model-2';
+const LS_SET = 'part-ai-model-settings-2';
+
 const CORE = {
-  id: 'core', engine: 'webllm', version: 0, nick: 'Core', label: 'Core', think: false,
-  description: 'Большая модель Qwen3 на 1,7 млрд параметров: понимает русский, пишет код и тексты. Работает на видеокарте вашего устройства (WebGPU), сообщения никуда не уходят.',
-  paramsText: '1,7 млрд', bytes: 1100 * 1024 * 1024, sampling: { temperature: 0.55, topP: 0.9 },
+  id: 'core', engine: 'webllm', webllm: 'core', label: 'Core', think: false, sizeText: 'около 1,1 ГБ', paramsText: '1,7 млрд',
+  description: 'Qwen3, 1,7 млрд параметров. Быстрая: подходит для вопросов, текстов и простого кода.',
+  sampling: { temperature: 0.55, topP: 0.9 },
 };
 const CORE_MAX = {
-  id: 'coremax', engine: 'webllm', webllm: 'max', version: -1, nick: 'Core Max', label: 'Core Max', think: true, sizeText: 'около 2,5 ГБ',
-  description: 'Qwen3 на 4 млрд параметров с размышлениями: умнее в логике, счёте и коде, но скачивается дольше и отвечает медленнее. Нужна видеокарта с 4 ГБ памяти и более.',
-  paramsText: '4 млрд', bytes: 2500 * 1024 * 1024, sampling: { temperature: 0.6, topP: 0.95 },
+  id: 'coremax', engine: 'webllm', webllm: 'max', label: 'Core Max', think: true, sizeText: 'около 2,5 ГБ', paramsText: '4 млрд',
+  description: 'Qwen3, 4 млрд параметров. Умнее в логике, счёте и коде; на сложные вопросы сначала размышляет. Нужна видеокарта с 4 ГБ памяти и более.',
+  sampling: { temperature: 0.6, topP: 0.95 },
 };
-CORE.webllm = 'core';
-CORE.sizeText = 'около 1,1 ГБ';
 const webgpuOk = typeof navigator !== 'undefined' && !!navigator.gpu;
 
-const BASE = import.meta.env.BASE_URL || '/';
-/* в сборке для песочницы (VITE_NO_CLOUD=1) облако недоступно: интернет-запросы к другим серверам запрещены */
-export const cloudAvailable = import.meta.env.VITE_NO_CLOUD !== '1';
-const LS_SEL = 'part-ai-model';
-const LS_SET = 'part-ai-model-settings';
-const CACHE_NAME = 'part-ai-models-v1';
-const modelBase = () => new URL(`${BASE}model/`, location.href).href;
-
-const client = new LocalModelClient();
 const st = {
   booting: true,
-  manifest: null,
-  selected: 'cloud', // id модели или 'cloud'
+  selected: 'core', // id модели или 'cloud'
   status: 'idle', // idle | loading | ready | error
   progress: 0,
   phase: '',
@@ -44,7 +35,7 @@ const st = {
   cached: new Set(),
   tps: null,
   error: null,
-  settings: { creativity: 50, showThink: true },
+  settings: { creativity: 50, showThink: false },
 };
 const ui = { root: null, pill: null, menu: null };
 const progressSubs = new Set();
@@ -56,7 +47,7 @@ const stateSubs = new Set();
 export const onModelState = (fn) => { stateSubs.add(fn); return () => stateSubs.delete(fn); };
 const emitState = () => stateSubs.forEach((f) => f(st));
 export const modelState = () => st;
-export const labelOf = (m) => (m ? m.label || m.nick : 'Облако');
+export const labelOf = (m) => (m ? m.label : 'Облако');
 
 function loadSettings() {
   try {
@@ -69,8 +60,8 @@ function loadSettings() {
 }
 const saveSettings = () => storage.setJSON(LS_SET, st.settings);
 
-export const models = () => [...(st.manifest ? st.manifest.models : []), ...(coreOn ? [CORE, CORE_MAX] : [])];
-export const visibleModels = () => models().filter((m) => !m.hidden);
+export const models = () => (coreOn ? [CORE, CORE_MAX] : []);
+export const visibleModels = models;
 export const setSettings = (patch) => { Object.assign(st.settings, patch); saveSettings(); emitState(); };
 export const currentEntry = () => models().find((m) => m.id === st.selected) || null;
 export const isLocalSelected = () => !!currentEntry();
@@ -88,25 +79,12 @@ function startLoad(entry) {
   st.phase = 'download';
   st.error = null;
   render();
-  let pending;
-  try {
-    pending = entry.engine === 'webllm'
-      ? loadCore().then((q) => q.loadQwen(entry.webllm, (p) => {
-        st.phase = p.phase;
-        st.progress = p.phase === 'init' ? 1 : Math.min(1, p.loaded || 0);
-        renderProgress();
-        notify({ ...p, id: entry.id, entry });
-      }))
-      : client.load(entry, (p) => {
-      st.phase = p.phase;
-      st.progress = p.total ? Math.min(1, p.loaded / p.total) : 0;
-      if (p.phase === 'init') st.progress = 1;
-      renderProgress();
-      notify({ ...p, id: entry.id, entry });
-    }, modelBase());
-  } catch (err) {
-    pending = Promise.reject(err); /* например, браузер не умеет модульные воркеры */
-  }
+  const pending = loadCore().then((q) => q.loadQwen(entry.webllm, (p) => {
+    st.phase = p.phase;
+    st.progress = p.phase === 'init' ? 1 : Math.min(1, p.loaded || 0);
+    renderProgress();
+    notify({ ...p, id: entry.id, entry });
+  }));
   return pending
     .then((info) => {
       st.infoById[entry.id] = info;
@@ -125,9 +103,9 @@ function startLoad(entry) {
     });
 }
 
-/** Загружает выбранную локальную модель (если ещё не загружена). onProgress({phase, loaded, total, entry}). */
-const isLoaded = (entry) => !!st.infoById[entry.id] && (entry.engine === 'webllm' || client.loadedId === entry.id);
+const isLoaded = (entry) => !!st.infoById[entry.id];
 
+/** Загружает выбранную модель (если ещё не загружена). onProgress({phase, loaded, total, entry}). */
 export function ensureModelLoaded(onProgress) {
   const entry = currentEntry();
   if (!entry) return Promise.reject(new Error('локальная модель не выбрана'));
@@ -145,28 +123,20 @@ export function ensureModelLoaded(onProgress) {
   return p;
 }
 
+/** Признаки «сложного» вопроса: только на такие Core Max размышляет, на приветствия отвечает сразу. */
+const HARD = /(\d\s*[-+*/×÷^=]\s*\d|почему|зачем|докаж|реши|посчита|сколько|код|скрипт|напиши|сдела|создай|исправ|перепиш|алгоритм|логик|задач|объясни|сравни|план)/i;
+const needsThinking = (text) => text.length > 80 || HARD.test(text);
+
 export async function generate(messages, onEvent) {
   const entry = currentEntry();
   if (!entry) throw new Error('локальная модель не выбрана');
   const s = entry.sampling || {};
   const k = st.settings.creativity / 100;
-  const base = typeof s.temperature === 'number' ? s.temperature : 0.8;
-  const opts = {
-    temperature: Math.min(1.6, Math.max(0.15, base * (0.55 + 0.9 * k))),
-    topK: s.topK ?? 50,
-    topP: s.topP ?? 0.95,
-    repeatPenalty: s.repeatPenalty ?? 1.08,
-  };
-  if (entry.engine === 'webllm') {
-    const q = await loadCore();
-    const rc = await q.generateQwen(messages, { temperature: opts.temperature, topP: opts.topP, thinking: !!entry.think && st.settings.showThink }, (ev) => {
-      if (ev.type === 'think' && !st.settings.showThink) return;
-      onEvent(ev);
-    });
-    if (rc.stats && rc.stats.tokensPerSec) { st.tps = rc.stats.tokensPerSec; renderMenuFooter(); }
-    return { ...rc, entry };
-  }
-  const r = await client.chat(messages, opts, (ev) => {
+  const temperature = Math.min(1.3, Math.max(0.2, (s.temperature ?? 0.6) * (0.6 + 0.8 * k)));
+  const last = messages[messages.length - 1];
+  const thinking = !!entry.think && st.settings.showThink && !!last && needsThinking(last.content);
+  const q = await loadCore();
+  const r = await q.generateQwen(messages, { temperature, topP: s.topP ?? 0.9, thinking }, (ev) => {
     if (ev.type === 'think' && !st.settings.showThink) return;
     onEvent(ev);
   });
@@ -174,7 +144,7 @@ export async function generate(messages, onEvent) {
   return { ...r, entry };
 }
 
-export const stopGenerating = () => { client.stop(); if (coreOn) loadCore().then((q) => q.stopQwen(), () => {}); };
+export const stopGenerating = () => { if (coreOn) loadCore().then((q) => q.stopQwen(), () => {}); };
 
 /** Если локальная модель не взлетела — тихо переключаемся на облако. */
 export function fallbackToCloud() {
@@ -184,22 +154,16 @@ export function fallbackToCloud() {
 /* ---------------------------------------------------------------- выбор */
 function select(id, { silent = false } = {}) {
   const prev = models().find((m) => m.id === st.selected);
-  if (prev && prev.engine === 'webllm' && id !== prev.id && coreOn) {
-    // освобождаем видеопамять, когда уходим с Core
+  if (prev && id !== prev.id && coreOn) {
+    // освобождаем видеопамять, когда уходим с модели
     delete st.infoById[prev.id];
     loadCore().then((q) => q.unloadQwen(), () => {});
   }
   st.selected = id;
   storage.set(LS_SEL, id);
   st.error = null;
-  if (id === 'cloud') {
-    st.status = 'idle';
-  } else if (models().some((m) => m.id === id && isLoaded(m))) {
-    st.status = 'ready';
-  } else {
-    st.status = 'idle';
-    if (!silent) preload();
-  }
+  st.status = 'idle';
+  if (id !== 'cloud' && !silent) preload();
   render();
 }
 
@@ -210,21 +174,10 @@ function preload() {
 
 async function detectCached() {
   try {
-    if (!('caches' in window)) return;
-    const cache = await caches.open(CACHE_NAME);
-    const keys = await cache.keys();
-    try {
-      if (await caches.has('webllm/model')) {
-        const wc = await caches.open('webllm/model');
-        const ks = await wc.keys();
-        if (ks.some((k) => k.url.includes('Qwen3-1.7B'))) st.cached.add('core');
-        if (ks.some((k) => k.url.includes('Qwen3-4B'))) st.cached.add('coremax');
-      }
-    } catch { /* ok */ }
-    for (const m of models().filter((x) => x.file)) {
-      const u = new URL(m.file, modelBase()).href + '?h=';
-      if (keys.some((k) => k.url.startsWith(u + (m.sha256 || 'x').slice(0, 16)))) st.cached.add(m.id);
-    }
+    if (!('caches' in window) || !(await caches.has('webllm/model'))) return;
+    const ks = await (await caches.open('webllm/model')).keys();
+    if (ks.some((k) => k.url.includes('Qwen3-1.7B'))) st.cached.add('core');
+    if (ks.some((k) => k.url.includes('Qwen3-4B'))) st.cached.add('coremax');
   } catch { /* ok */ }
 }
 
@@ -246,7 +199,7 @@ function renderPill() {
     `<span class="model-sub">${esc(label)}${extra}</span>` +
     icon('chevron', 14, 'model-chev') +
     `<span class="model-bar" style="transform:scaleX(${e && st.status === 'loading' ? st.progress : 0})"></span>`;
-  ui.pill.title = e ? `${labelOf(e)}: ${e.description}` : 'Большая облачная модель (нужен интернет)';
+  ui.pill.title = e ? `${labelOf(e)}: ${e.description}` : 'Облачная модель (нужен интернет)';
 }
 
 function renderProgress() {
@@ -257,36 +210,34 @@ function renderProgress() {
 
 function itemHTML(m) {
   const sel = st.selected === m.id;
-  const off = m.engine === 'webllm' && !webgpuOk;
+  const off = !webgpuOk;
   const badge = st.cached.has(m.id) ? '<span class="model-badge ok">скачана</span>' : '';
-  const thinks = m.think ? '<span class="model-badge">думает вслух</span>' : '';
+  const thinks = m.think ? '<span class="model-badge">размышляет</span>' : '';
   return (
     `<button type="button" class="model-item${sel ? ' selected' : ''}${off ? ' off' : ''}" role="option" aria-selected="${sel}" data-id="${esc(m.id)}"${off ? ' disabled' : ''}>` +
     `<span class="model-radio"></span>` +
     `<span class="model-item-main">` +
-    `<span class="model-item-title"><b>${esc(labelOf(m))}</b>${m.hidden ? `<i>${esc(m.id)}</i>` : ''}${badge}${thinks}</span>` +
+    `<span class="model-item-title"><b>${esc(m.label)}</b>${badge}${thinks}</span>` +
     `<span class="model-item-desc">${esc(m.description)}</span>` +
-    (off ? `<span class="model-item-meta">Нужен браузер с WebGPU: Chrome или Edge на компьютере, Chrome на Android.</span>` : `<span class="model-item-meta">${esc(m.paramsText)} параметров · ${m.engine === 'webllm' ? `первая загрузка ${m.sizeText}, потом из кэша` : fmtBytes(m.bytes)}</span>`) +
+    (off
+      ? '<span class="model-item-meta">Нужен браузер с WebGPU: Chrome или Edge на компьютере, Chrome на Android.</span>'
+      : `<span class="model-item-meta">${esc(m.paramsText)} параметров · первая загрузка ${esc(m.sizeText)}, потом из кэша</span>`) +
     `</span><span class="model-item-bar"></span></button>`
   );
 }
 
 function renderMenu() {
-  const list = visibleModels().sort((a, b) => b.version - a.version);
-  const older = models().filter((m) => m.hidden).sort((a, b) => b.version - a.version);
-  const olderOpen = older.some((m) => m.id === st.selected);
   const cloudSel = st.selected === 'cloud';
   ui.menu.innerHTML =
     `<div class="model-menu-head">Модель</div>` +
-    `<div class="model-note">Модели работают <b>прямо в вашем браузере</b>: веса скачиваются один раз и остаются в кэше. Nano — своя маленькая, Core — большая Qwen.</div>` +
-    list.map(itemHTML).join('') +
-    (older.length ? `<details class="model-more"${olderOpen ? ' open' : ''}><summary>Ранние версии</summary>${older.map(itemHTML).join('')}</details>` : '') +
+    `<div class="model-note">Модели Qwen работают <b>прямо в вашем браузере</b>: веса скачиваются один раз и остаются в кэше, сообщения никуда не уходят.</div>` +
+    models().map(itemHTML).join('') +
     (cloudAvailable
       ? `<div class="model-sep"></div>` +
         `<button type="button" class="model-item${cloudSel ? ' selected' : ''}" role="option" aria-selected="${cloudSel}" data-id="cloud">` +
         `<span class="model-radio"></span><span class="model-item-main">` +
-        `<span class="model-item-title"><b>Облако</b><span class="model-badge">большая модель</span></span>` +
-        `<span class="model-item-desc">Умная и серьёзная, отвечает через интернет.</span></span></button>`
+        `<span class="model-item-title"><b>Облако</b><span class="model-badge">через интернет</span></span>` +
+        `<span class="model-item-desc">Запасной вариант, если видеокарта не подходит: сообщения уходят на сервер.</span></span></button>`
       : '') +
     `<div class="model-foot" id="model-foot"></div>`;
   renderMenuFooter();
@@ -297,10 +248,8 @@ function renderMenuFooter() {
   if (!f) return;
   const e = currentEntry();
   if (!e) { f.textContent = 'Режим «Облако»: сообщения уходят на сервер.'; return; }
-  const i = st.infoById[e.id];
   const bits = [];
   if (st.status === 'error') bits.push(`ошибка загрузки: ${esc(st.error || '')}`);
-  else if (i && i.layers) bits.push(`${i.layers} ${ruPlural(i.layers, 'слой', 'слоя', 'слоёв')} · память ${i.ctx} токенов`);
   if (st.tps) bits.push(`${Math.round(st.tps)} ток/с на вашем устройстве`);
   f.textContent = bits.join(' · ') || 'Ничего не отправляется на сервер.';
 }
@@ -335,19 +284,9 @@ function buildUI() {
   ui.pill.addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(); });
   ui.menu.addEventListener('click', (e) => {
     const item = e.target.closest('.model-item');
-    if (item) {
+    if (item && !item.disabled) {
       select(item.dataset.id);
       toggleMenu(false);
-    }
-  });
-  ui.menu.addEventListener('input', (e) => {
-    if (e.target.id === 'model-creativity') {
-      st.settings.creativity = +e.target.value;
-      ui.menu.querySelector('#model-creativity-out').textContent = `${st.settings.creativity}%`;
-      saveSettings();
-    } else if (e.target.id === 'model-showthink') {
-      st.settings.showThink = e.target.checked;
-      saveSettings();
     }
   });
   document.addEventListener('click', (e) => { if (!ui.root.contains(e.target)) toggleMenu(false); });
@@ -359,28 +298,15 @@ function buildUI() {
 export async function initModelUI() {
   loadSettings();
   buildUI();
-  try {
-    const res = await fetch(`${BASE}model/models.json`, { cache: 'no-cache' });
-    if (res.ok) st.manifest = await res.json();
-  } catch { /* без манифеста остаётся облако */ }
-
   const saved = storage.get(LS_SEL);
   const ids = models().map((m) => m.id);
   if (saved === 'cloud' && cloudAvailable) st.selected = 'cloud';
   else if (saved && ids.includes(saved)) st.selected = saved;
-  else if (st.manifest && ids.includes(st.manifest.default)) st.selected = st.manifest.default;
-  else st.selected = cloudAvailable ? 'cloud' : ids[ids.length - 1] || 'cloud';
-
+  else st.selected = ids[0] || 'cloud';
   await detectCached();
   st.booting = false;
   render();
-
-  // заранее качаем выбранную модель, пока человек читает страницу (если трафик не экономят)
-  const saveData = navigator.connection && navigator.connection.saveData;
+  // если модель уже скачана, поднимаем её заранее: первый ответ придёт без ожидания
   const entry = currentEntry();
-  if (entry && !saveData && entry.bytes <= 16 * 1024 * 1024) {
-    const kick = () => preload();
-    if ('requestIdleCallback' in window) requestIdleCallback(kick, { timeout: 2500 });
-    else setTimeout(kick, 800);
-  }
+  if (entry && st.cached.has(entry.id) && webgpuOk) preload();
 }

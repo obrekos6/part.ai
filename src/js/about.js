@@ -1,24 +1,24 @@
 // Окно «О проекте»: что это, как устроено, какие модели доступны.
 import { icon, logoMark } from './icons.js';
-import { h, esc, fmtBytes } from './ui-kit.js';
+import { h, esc } from './ui-kit.js';
 import { models, cloudAvailable } from './model-ui.js';
 
 let modal = null;
 
 function build() {
-  const rows = models().filter((m) => !m.hidden).map((m) => `<tr><td>${esc(m.label || m.nick)}</td><td>${esc(m.paramsText)} параметров · ${fmtBytes(m.bytes)}</td></tr>`).join('');
+  const rows = models().map((m) => `<tr><td>${esc(m.label)}</td><td>${esc(m.paramsText)} параметров · ${esc(m.sizeText)}</td></tr>`).join('');
   const card = h('div', { class: 'modal-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'О проекте' });
   card.innerHTML = `
     <div class="modal-top">${logoMark(34)}<h2>part.ai</h2><button class="icon-btn" type="button" data-close aria-label="Закрыть">${icon('x', 20)}</button></div>
-    <p>part.ai — чат с нейросетью, которая написана и обучена с нуля и <b>работает прямо в вашем браузере</b>. Сообщения не покидают устройство: сервер не нужен, а интернет требуется только один раз, чтобы скачать модель.</p>
+    <p>part.ai — чат с нейросетью, которая <b>работает прямо в вашем браузере</b> на основе открытой модели Qwen. Сообщения не покидают устройство: свой сервер не нужен, а интернет требуется только один раз, чтобы скачать модель.</p>
     <h3>Модели</h3>
     <table class="about-models"><tbody>${rows || '<tr><td colspan="2">Список загружается…</td></tr>'}${cloudAvailable ? '<tr><td>Облако</td><td>большая модель через интернет</td></tr>' : ''}</tbody></table>
     <h3>Как это устроено</h3>
     <ul>
-      <li>Архитектура как у современных языковых моделей: трансформер с RMSNorm, RoPE и SwiGLU.</li>
-      <li>Собственный токенайзер и компактный формат весов с квантованием int8.</li>
-      <li>Вычисления идут в фоновом потоке браузера, веса сохраняются в кэше.</li>
-      <li>Модель небольшая, поэтому может ошибаться: важное проверяйте.</li>
+      <li>Вычисления идут на видеокарте через WebGPU, в фоновом потоке браузера.</li>
+      <li>Веса скачиваются один раз и сохраняются в кэше браузера.</li>
+      <li>Core отвечает быстро; Core Max крупнее и умеет рассуждать над сложными задачами.</li>
+      <li>Модели небольшие и могут ошибаться: важное проверяйте.</li>
     </ul>
     <div class="about-links"><a class="btn" href="https://github.com/obrekos6/part.ai" target="_blank" rel="noopener noreferrer">${icon('github', 17)}Исходный код</a></div>`;
   modal = h('div', { class: 'modal', hidden: true }, card);
