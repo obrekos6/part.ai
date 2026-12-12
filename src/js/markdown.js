@@ -37,6 +37,11 @@ export function splitBlocks(text) {
       code.closed = true;
       out.push({ type: 'code', lang: code.lang, file: code.file, code: code.lines.join('\n'), closed: true });
       code = null;
+    } else if (/^\**(Сделал|Исправил):/.test(line) && /<\/html>\s*$/i.test(code.lines.join('\n'))) {
+      // модель забыла закрыть блок: страница уже кончилась, дальше идёт обычный текст
+      out.push({ type: 'code', lang: code.lang, file: code.file, code: code.lines.join('\n').trimEnd(), closed: true });
+      code = null;
+      buf.push(line);
     } else code.lines.push(line);
   }
   if (code) out.push({ type: 'code', lang: code.lang, file: code.file, code: code.lines.join('\n'), closed: false });

@@ -1,5 +1,10 @@
 // Чат: отправка сообщений, потоковый вывод ответа (локальная модель или облако), история, копирование, повтор.
 import * as store from './store.js';
+import { storage } from './storage.js';
+import { wikiSearch, withSources, searchQuery } from './web.js';
+import { shrink } from './photo.js';
+import { summarize } from './summary.js';
+import { pick } from './greeting.js';
 import { icon } from './icons.js';
 import { h, $, toast, copyText, flashButton } from './ui-kit.js';
 import { splitBlocks, renderMarkdown } from './markdown.js';
@@ -7,7 +12,7 @@ import { highlight } from './highlight.js';
 import { openPreview, isPreviewable } from './preview.js';
 import {
   isLocalSelected, currentEntry, ensureModelLoaded, generate, stopGenerating, fallbackToCloud, cloudAvailable,
-  labelOf,
+  labelOf, needsThinking,
 } from './model-ui.js';
 import { safetyReply } from './llm/guard.js';
 import { auroraState, auroraPulse, auroraType, waveStart } from './aurora.js';
@@ -18,6 +23,9 @@ const MAX_HISTORY = 20;
 let stage, scroll, thread, input, form, sendBtn, toBottom, titleEl;
 let stick = true;
 let run = null; // текущая генерация: {stopped, abort, promise}
+let photo = null; // выбранное, но ещё не отправленное фото: {full, thumb}
+const photos = new Map(); // id сообщения → фото для модели (только пока открыта вкладка)
+const SEARCH_KEY = 'part-ai-search';
 
 const isEmpty = () => stage.classList.contains('is-empty');
 const nearBottom = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
@@ -25,10 +33,23 @@ const follow = () => { if (stick) scroll.scrollTop = scroll.scrollHeight; };
 const jumpToBottom = () => { stick = true; scroll.scrollTop = scroll.scrollHeight; toBottom.hidden = true; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const seconds = (s) => {
+  const n = Math.max(1, Math.round(s));
+  return `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'секунды' : 'секунд'}`;
+};
+
 /* ───────────────────────────── отрисовка сообщений ───────────────────────────── */
 function makeText(content) {
   return h('div', { class: 'md', html: renderMarkdown(content) });
 }
+
+function download(name, code) {
+  const a = h('a', { href: URL.createObjectURL(new Blob([code], { type: 'text/plain' })), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+const CARD_FROM = 12; // файл длиннее стольких строк показываем карточкой, а не текстом
 
 function makeCode(seg) {
   const copy = h('button', { class: 'code-btn', type: 'button', title: 'Копировать код', html: `${icon('copy', 15)}Копировать` });
@@ -39,13 +60,25 @@ function makeCode(seg) {
       setTimeout(() => { copy.classList.remove('ok'); copy.innerHTML = `${icon('copy', 15)}Копировать`; }, 1400);
     } else toast('Не удалось скопировать', { name: 'x' });
   });
+  const lines = seg.code.split('\n').length;
+  const card = lines > CARD_FROM;
   const head = h('div', { class: 'code-head' }, h('span', { class: 'name', text: seg.file }));
+  if (card) head.append(h('span', { class: 'code-meta', text: `${seg.closed ? '' : 'пишу… '}строк: ${lines}` }));
   if (seg.closed && isPreviewable(seg.lang)) {
-    const run = h('button', { class: 'code-btn primary', type: 'button', title: 'Открыть предпросмотр', html: `${icon('eye', 15)}Предпросмотр` });
+    const script = ['js', 'javascript'].includes(seg.lang);
+    const run = h('button', { class: 'code-btn primary', type: 'button', title: script ? 'Выполнить в отдельной песочнице' : 'Открыть предпросмотр', html: `${icon(script ? 'zap' : 'eye', 15)}${script ? 'Запустить' : 'Предпросмотр'}` });
     run.addEventListener('click', () => openPreview(seg.file, seg.lang, seg.code));
     head.append(run);
   }
+  if (card && seg.closed) {
+    const open = h('button', { class: 'code-btn', type: 'button', html: `${icon('code', 15)}Код` });
+    open.addEventListener('click', () => openPreview(seg.file, seg.lang, seg.code, 'code'));
+    const save = h('button', { class: 'code-btn', type: 'button', title: 'Скачать файл', 'aria-label': 'Скачать файл', html: icon('download', 15) });
+    save.addEventListener('click', () => download(seg.file, seg.code));
+    head.append(open, save);
+  }
   head.append(copy);
+  if (card) return h('div', { class: `code card${seg.closed ? '' : ' live'}` }, head);
   return h('div', { class: 'code' }, head, h('pre', {}, h('code', { html: highlight(seg.code, seg.lang) })));
 }
 
@@ -79,8 +112,51 @@ function fadeIn(root, offset, marks) {
   }
 }
 
+/** Список с галочками до первого заголовка «Шаг N» — это план; остальные показываем обычными списками.
+ *  Строка перед ним становится заголовком карточки. Кружки идут по ходу ответа: текст → файл → готово. */
+function markPlan(body, text, streaming) {
+  const lists = [...new Set([...body.querySelectorAll('li.task')].map((li) => li.parentElement))];
+  if (!lists.length) return;
+  const heading = [...body.querySelectorAll('h2, h3, h4, h5')].find((el) => /^\s*Шаг\s+\d/i.test(el.textContent));
+  const list = lists.find((l) => !heading || l.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING);
+  for (const other of lists) other.classList.toggle('plain', other !== list);
+  if (!list) return;
+  list.classList.add('plan');
+  if (list.previousElementSibling?.tagName === 'P') list.previousElementSibling.classList.add('plan-title');
+  const steps = [...text.matchAll(/^#{1,4}\s*\**\s*Шаг\s+(\d+)/gim)].map((m) => +m[1]);
+  const fences = (text.match(/^ {0,3}```/gm) || []).length;
+  const count = list.children.length;
+  // без заголовков: пока файла нет — первый пункт, файл пишется — второй, файл готов — последний
+  const now = steps.length ? Math.max(...steps) : !fences ? 1 : fences % 2 ? Math.min(2, count) : count;
+  const made = steps.length || fences;
+  [...list.children].forEach((li, i) => {
+    // если ничего не сделано (ни файла, ни шагов), это план на будущее: галочек нет
+    const state = streaming ? (i + 1 < now ? 'done' : i + 1 === now ? 'active' : 'wait') : made ? 'done' : 'wait';
+    li.dataset.state = state;
+  });
+}
+
+function showSummary(el, m) {
+  el.querySelector('.changes')?.remove();
+  const messages = store.active()?.messages || [];
+  const index = messages.findIndex((x) => x.id === m.id);
+  const list = index < 0 ? [] : summarize(messages, index);
+  if (!list.length) return;
+  const changed = list.some((f) => f.changed);
+  const n = list.length;
+  const word = n % 10 === 1 && n % 100 !== 11 ? 'файл' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 > 20) ? 'файла' : 'файлов';
+  const box = h('div', { class: 'changes' }, h('div', { class: 'changes-head', text: `${changed ? 'Изменено' : 'Создано'}: ${n} ${word}` }));
+  for (const f of list) {
+    const row = h('button', { class: 'changes-row', type: 'button', html: `${icon('code', 15)}<span class="changes-name"></span><span class="plus">+${f.added}</span><span class="minus">−${f.removed}</span>` });
+    row.querySelector('.changes-name').textContent = f.file;
+    row.addEventListener('click', () => openPreview(f.file, f.lang, f.code, 'code'));
+    box.append(row);
+  }
+  el.insertBefore(box, el.querySelector('.msg-foot'));
+}
+
 function createUser(msg) {
-  return h('article', { class: 'msg user', dataset: { id: msg.id } }, h('div', { class: 'bubble', text: msg.content }));
+  return h('article', { class: 'msg user', dataset: { id: msg.id } }, msg.thumb ? h('img', { class: 'shot', src: msg.thumb, alt: 'Фото' }) : '', h('div', { class: 'bubble', text: msg.content }));
 }
 
 function createBot(msg) {
@@ -104,20 +180,52 @@ function createBot(msg) {
     if (progress != null) bar.firstChild.style.transform = `scaleX(${Math.max(0.03, Math.min(1, progress))})`;
   };
 
-  view.setThink = (text, live, secs) => {
+  // поиск и раздумья: одна тихая строка, которая раскрывается на части; сайт рисует её сам, модель об этом не знает
+  let info = { search: null, think: '', live: null, secs: 0, tokens: 0 };
+  let timer = 0;
+  let since = 0;
+  const part = (cls, title) => h('details', { class: `think-part ${cls}`, hidden: true }, h('summary', { html: `<span></span>${icon('chevron', 14, 'chev')}` }), h('div', { class: `${cls}-body` }));
+  const label = () => {
+    const { think, live, secs, tokens } = info;
+    let text;
+    if (live) text = [`${Math.round((performance.now() - since) / 1000)} с`, tokens ? `токенов: ${tokens}` : '', live === 'search' ? 'Поиск в Википедии' : 'Размышление'].filter(Boolean).join(' · ');
+    else if (think) text = secs ? `Думал на протяжении ${seconds(secs)}` : 'Размышления';
+    else text = 'Искал в Википедии';
+    view.think.querySelector('.think-label').textContent = text;
+  };
+  const drawActivity = () => {
+    const { search, think, live } = info;
     if (!view.think) {
+      since = performance.now();
       view.think = h('details', { class: 'think' },
-        h('summary', { html: `${icon('bulb', 16)}<span>Размышления</span><span class="think-time"></span>${icon('chevron', 16, 'chev')}` }),
-        h('div', { class: 'think-body' }));
-      view.think.open = true;
+        h('summary', { html: `<span class="dots"><i></i><i></i><i></i><i></i></span><span class="think-label"></span>${icon('chevron', 14, 'chev')}` }),
+        part('think-found', 'Поиск'), part('think-text', 'Размышления'));
       el.insertBefore(view.think, body);
     }
-    view.think.classList.toggle('live', !!live);
-    view.think.querySelector('.think-body').textContent = text;
-    view.think.querySelector('.think-time').textContent = secs ? `· ${secs.toFixed(1).replace('.', ',')} с` : '';
-    if (!live && view.think.dataset.closed !== '1') { view.think.open = false; view.think.dataset.closed = '1'; }
-    if (live) { const b = view.think.querySelector('.think-body'); b.scrollTop = b.scrollHeight; }
+    const box = view.think;
+    box.classList.toggle('live', !!live);
+    if (live && !timer) timer = setInterval(() => (box.isConnected ? label() : clearInterval(timer)), 500);
+    if (!live && timer) { clearInterval(timer); timer = 0; }
+    label();
+    const [found, text] = box.querySelectorAll('.think-part');
+    const key = search ? JSON.stringify(search) : '';
+    if (found.dataset.key !== key) {
+      found.dataset.key = key;
+      found.hidden = !search;
+      if (search) {
+        found.querySelector('summary span').textContent = `Поиск: ${search.query}`;
+        const list = found.lastChild;
+        list.innerHTML = '';
+        for (const r of search.results || []) list.append(h('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer', text: r.title }));
+        if (search.results && !search.results.length) list.append(h('span', { class: 'think-none', text: 'ничего не нашлось' }));
+      }
+    }
+    text.hidden = !think;
+    text.querySelector('summary span').textContent = 'Что надумал';
+    text.lastChild.textContent = think;
   };
+  view.setSearch = (search, live) => { info = { ...info, search, live: live ? 'search' : null }; drawActivity(); };
+  view.setThink = (text, live, secs, tokens = 0) => { info = { ...info, think: text, live: live ? 'think' : null, secs, tokens }; drawActivity(); };
 
   view.setText = (text, streaming) => {
     const segs = splitBlocks(text);
@@ -140,6 +248,7 @@ function createBot(msg) {
       offset += len;
     }
     while (view.nodes.length > segs.length) view.nodes.pop().el.remove();
+    markPlan(body, text, streaming);
     if (streaming) {
       if (!view.caret) view.caret = h('span', { class: 'caret' });
       const last = view.nodes[view.nodes.length - 1];
@@ -175,10 +284,12 @@ function createBot(msg) {
     }
     el.append(foot);
     view.foot = foot;
+    showSummary(el, m);
   };
 
   if (msg) {
-    if (msg.think) view.setThink(msg.think, false, msg.meta && msg.meta.thinkSecs);
+    if (msg.meta && msg.meta.search) view.setSearch(msg.meta.search, false);
+    if (msg.think || (msg.meta && msg.meta.search)) view.setThink(msg.think || '', false, msg.meta && msg.meta.thinkSecs);
     view.setText(msg.content, false);
   }
   return view;
@@ -220,7 +331,7 @@ function setBusy(on) {
 }
 
 function refreshSend(busy = !!run) {
-  const has = input.value.trim().length > 0;
+  const has = input.value.trim().length > 0 || !!photo;
   const stop = busy && !has;
   sendBtn.classList.toggle('stop', stop);
   sendBtn.disabled = !busy && !has;
@@ -249,26 +360,31 @@ async function reply(chat) {
   run = ctl;
   setBusy(true);
   ctl.promise = (async () => {
-    const history = chat.messages.map((m) => ({ role: m.role, content: m.content })).slice(-MAX_HISTORY);
+    const history = chat.messages.slice(-MAX_HISTORY).map((m) => ({ role: m.role, content: m.content, ...(photos.has(m.id) ? { images: [photos.get(m.id)] } : {}) }));
     const lastUser = history[history.length - 1];
     let text = '';
     let think = '';
     let thinkStart = 0;
     let thinkSecs = 0;
+    let thinkTokens = 0; // модель присылает примерно по одному токену за раз
     let raf = 0;
     let tps = null;
     let model = '';
     let source = 'local';
+    let search = null;
+    let think2 = false; // нужны ли раздумья
+    const started = performance.now();
     const paint = () => {
       raf = 0;
-      if (think) view.setThink(think, !text && !ctl.done, thinkSecs || (thinkStart ? (performance.now() - thinkStart) / 1000 : 0));
+      if (think) view.setThink(think, !text && !ctl.done, thinkSecs, thinkTokens);
       if (text) view.setText(text, true);
       follow();
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(paint); };
-    const onThink = (t) => { if (!thinkStart) thinkStart = performance.now(); think += t; schedule(); };
+    const onThink = (t) => { if (!thinkStart) { thinkStart = performance.now(); view.setStatus(null); } think += t; thinkTokens++; schedule(); };
     const onText = (t) => {
-      if (thinkStart && !thinkSecs) thinkSecs = (performance.now() - thinkStart) / 1000;
+      // время поиска и раздумий — до первых слов ответа
+      if ((thinkStart || search) && !thinkSecs) { thinkSecs = (performance.now() - started) / 1000; view.setThink(think, false, thinkSecs); }
       if (!text) { view.setStatus(null); auroraState('answer'); }
       text += t;
       auroraPulse(0.17);
@@ -279,7 +395,7 @@ async function reply(chat) {
       view.setStatus('');
       const careful = lastUser && lastUser.role === 'user' ? safetyReply(lastUser.content) : null;
       if (careful) {
-        model = 'part.ai';
+        model = 'Ермолич Ай Ай';
         await sleep(500);
         onText(careful);
       } else {
@@ -308,6 +424,27 @@ async function reply(chat) {
           }
         }
         if (ctl.stopped) throw Object.assign(new Error('stopped'), { stopped: true });
+        const question = lastUser ? lastUser.content : '';
+        const allowed = storage.get(SEARCH_KEY) === '1';
+        // Святогор сам решает, искать ли; остальным моделям искать помогает сайт по простому правилу
+        const byModel = !useCloud && currentEntry()?.engine === 'pc';
+        const query = allowed && !byModel && lastUser && !lastUser.images ? searchQuery(question) : '';
+        if (query) {
+          view.setStatus(null);
+          search = { query };
+          view.setSearch(search, true);
+          follow();
+          try {
+            const [found] = await Promise.all([wikiSearch(question), sleep(700)]); // чтобы шаг поиска было видно
+            search = { query, results: found.map(({ title, url }) => ({ title, url })) };
+            if (found.length) lastUser.content = withSources(question, found);
+          } catch {
+            search = { query, results: [] };
+            toast('Поиск не отвечает, отвечаю без него', { name: 'wifiOff' });
+          }
+          view.setSearch(search, false);
+        }
+        think2 = needsThinking(question); // только сложные вопросы: на простых модель долго ходит по кругу
         view.setStatus('');
         if (useCloud) {
           source = 'cloud';
@@ -320,7 +457,14 @@ async function reply(chat) {
           const r = await generate(history, (ev) => {
             if (ev.type === 'think') onThink(ev.text);
             else if (ev.type === 'text') onText(ev.text);
-          });
+            else if (ev.type === 'search') {
+              view.setStatus(null);
+              search = ev.search;
+              view.setSearch(search, !search.results);
+              if (search.results && text) text += '\n\n';
+              follow();
+            }
+          }, { think: think2, search: allowed });
           tps = r && r.stats && r.stats.tokensPerSec;
           if (r && r.stopped) ctl.stopped = true;
         }
@@ -339,7 +483,8 @@ async function reply(chat) {
     ctl.done = true;
     text = text.trim();
     view.setStatus(null);
-    if (think) view.setThink(think, false, thinkSecs);
+    if ((think || search) && !thinkSecs) thinkSecs = (performance.now() - started) / 1000;
+    if (think || search) view.setThink(think, false, thinkSecs);
     if (!text) {
       if (!view.el.querySelector('.msg-error')) {
         if (ctl.stopped) view.el.remove();
@@ -347,7 +492,7 @@ async function reply(chat) {
       }
     } else {
       view.setText(text, false);
-      const m = store.addMessage(chat, { role: 'assistant', content: text, think: think || undefined, meta: { model, source, tps: tps || undefined, stopped: ctl.stopped || undefined, thinkSecs: thinkSecs || undefined } });
+      const m = store.addMessage(chat, { role: 'assistant', content: text, think: think || undefined, meta: { model, source, tps: tps || undefined, stopped: ctl.stopped || undefined, thinkSecs: thinkSecs || undefined, search: search || undefined } });
       view.el.dataset.id = m.id;
       view.setFoot(m, true);
       view.foot.classList.add('appear');
@@ -375,7 +520,10 @@ async function regenerate(botId) {
 async function send(text) {
   if (run) await stopRun();
   const chat = store.ensureActive();
-  const um = store.addMessage(chat, { role: 'user', content: text });
+  const shot = photo;
+  setPhoto(null);
+  const um = store.addMessage(chat, { role: 'user', content: text, thumb: shot ? shot.thumb : undefined });
+  if (shot) photos.set(um.id, shot.full.split(',')[1]);
   // на компьютере поле ввода переезжает из центра вниз — плавно, а не скачком
   const from = form.getBoundingClientRect().top;
   setEmpty(false);
@@ -391,12 +539,62 @@ async function send(text) {
   await reply(chat);
 }
 
+/* ───────────────────────────── фото и поиск ───────────────────────────── */
+const canSee = () => isLocalSelected() && currentEntry()?.engine === 'pc';
+
+function setPhoto(next) {
+  photo = next;
+  const box = $('#attached');
+  box.hidden = !next;
+  if (next) box.firstElementChild.src = next.thumb;
+  refreshSend();
+}
+
+async function takePhoto(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  if (!canSee()) { toast('Фото умеет смотреть только Святогор', { name: 'info' }); return; }
+  try {
+    setPhoto({ full: await shrink(file, 1280), thumb: await shrink(file, 320, 0.7) });
+  } catch { toast('Не получилось открыть картинку', { name: 'x' }); }
+}
+
+function initTools() {
+  const file = $('#photo-input');
+  const clip = $('#photo-btn');
+  const web = $('#search-btn');
+  clip.innerHTML = icon('clip', 19);
+  web.innerHTML = icon('globe', 19);
+  $('#attached-x').innerHTML = icon('x', 14);
+  const paintWeb = () => web.setAttribute('aria-pressed', String(storage.get(SEARCH_KEY) === '1'));
+  paintWeb();
+  web.addEventListener('click', () => {
+    const on = storage.get(SEARCH_KEY) !== '1';
+    storage.set(SEARCH_KEY, on ? '1' : '0');
+    paintWeb();
+    toast(on ? 'Поиск в Википедии включён' : 'Поиск выключен', { name: 'info' });
+  });
+  clip.addEventListener('click', () => (canSee() ? file.click() : toast('Фото умеет смотреть только Святогор', { name: 'info' })));
+  file.addEventListener('change', () => { takePhoto(file.files[0]); file.value = ''; });
+  input.addEventListener('paste', (e) => {
+    const img = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
+    if (img) { e.preventDefault(); takePhoto(img); }
+  });
+  $('#attached-x').addEventListener('click', () => setPhoto(null));
+}
+
 /* ───────────────────────────── экраны ───────────────────────────── */
 function setEmpty(on) {
   stage.classList.toggle('is-empty', on);
+  if (on) greet();
   toBottom.hidden = true;
   const chat = store.active();
   titleEl.textContent = on || !chat ? '' : chat.title;
+}
+
+// приветствие: имя спрашиваем по нажатию на строку и храним только на этом устройстве
+const NAME_KEY = 'part-ai-name';
+function greet() {
+  $('#greet').textContent = pick(new Date(), storage.get(NAME_KEY) || '');
 }
 
 export async function showChat(id) {
@@ -426,6 +624,7 @@ export function initChat() {
   sendBtn = $('#send-btn'); toBottom = $('#to-bottom'); titleEl = $('#topbar-title');
   toBottom.innerHTML = icon('arrowDown', 19);
   refreshSend();
+  initTools();
   const mainEl = $('#main');
 
   scroll.addEventListener('scroll', () => {
@@ -434,6 +633,12 @@ export function initChat() {
     toBottom.hidden = stick || isEmpty();
   }, { passive: true });
   toBottom.addEventListener('click', jumpToBottom);
+  $('#greet').addEventListener('click', () => {
+    const name = window.prompt('Как вас называть?', storage.get(NAME_KEY) || '');
+    if (name === null) return;
+    storage.set(NAME_KEY, name.trim().slice(0, 30));
+    greet();
+  });
 
   const coarse = window.matchMedia('(pointer: coarse)').matches;
   const autosize = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 200)}px`; };
@@ -446,7 +651,7 @@ export function initChat() {
   });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const text = input.value.trim();
+    const text = input.value.trim() || (photo ? 'Что на фото?' : '');
     if (!text) {
       if (run) stopRun();
       else { form.classList.add('shake'); setTimeout(() => form.classList.remove('shake'), 380); }

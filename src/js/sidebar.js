@@ -88,7 +88,7 @@ export function initSidebar(h2) {
   handlers = h2 || {};
   list = $('#chat-list');
   search = $('#chat-search');
-  $('#brand').innerHTML = '<span>part<span class="dim">.ai</span></span>';
+  $('#brand').innerHTML = '<span>Ермолич <span class="dim">Ай Ай</span></span>';
   $('#new-chat-btn').innerHTML = `${icon('plus', 18)}<span class="sb-text">Новый чат</span>`;
   $('#search-ico').innerHTML = icon('search', 16);
   $('#sb-close').innerHTML = icon('sidebar', 20);

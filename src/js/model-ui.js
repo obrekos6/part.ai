@@ -1,5 +1,5 @@
-// Выбор модели в шапке. Сверху без скачивания: Core Pro на компьютере-сервере (или «Облако», если сервера нет).
-// Снизу Core и Core Max: скачиваются и работают прямо в браузере на видеокарте (WebGPU).
+// Выбор модели в шапке. Сверху без скачивания: Святогор на компьютере-сервере (или «Облако», если сервера нет).
+// Снизу Тихон и Попович: скачиваются и работают прямо в браузере на видеокарте (WebGPU).
 // Здесь же загрузка весов и настройки ответа.
 
 import { storage } from './storage.js';
@@ -12,23 +12,23 @@ import '../css/model-ui.css';
 /* в сборке для песочницы (VITE_NO_CLOUD=1) облако и локальные модели недоступны: запросы на другие серверы запрещены */
 export const cloudAvailable = import.meta.env.VITE_NO_CLOUD !== '1';
 const coreOn = import.meta.env.VITE_NO_CLOUD !== '1';
-const loadCore = () => (coreOn ? import('./core.js') : Promise.reject(new Error('Core недоступна в этой сборке')));
+const loadCore = () => (coreOn ? import('./core.js') : Promise.reject(new Error('Тихон недоступен в этой сборке')));
 const LS_SEL = 'part-ai-model-3';
 const LS_SET = 'part-ai-model-settings-2';
 
 const CORE = {
-  id: 'core', engine: 'webllm', webllm: 'core', label: 'Core', think: false, sizeText: 'около 1,1 ГБ', paramsText: '1,7 млрд',
-  description: '1,7 млрд параметров. Быстрая: подходит для вопросов, текстов и простого кода.',
+  id: 'core', engine: 'webllm', webllm: 'core', label: 'Тихон', think: false, sizeText: 'около 1,1 ГБ', paramsText: '1,7 млрд',
+  description: '1,7 млрд параметров. Быстрый: подходит для вопросов, текстов и простого кода.',
   sampling: { temperature: 0.55, topP: 0.9 },
 };
 const CORE_MAX = {
-  id: 'coremax', engine: 'webllm', webllm: 'max', label: 'Core Max', think: true, sizeText: 'около 2,5 ГБ', paramsText: '4 млрд',
+  id: 'coremax', engine: 'webllm', webllm: 'max', label: 'По\u0301пович', think: true, sizeText: 'около 2,5 ГБ', paramsText: '4 млрд',
   description: '4 млрд параметров. Умнее в логике, счёте и коде; на сложные вопросы сначала размышляет. Нужна видеокарта с 4 ГБ памяти и более.',
   sampling: { temperature: 0.6, topP: 0.95 },
 };
 const PC = {
-  id: 'pc', engine: 'pc', label: 'Core Pro', think: false, paramsText: '9 млрд',
-  description: '9 млрд параметров. Самая умная и быстрая: считает сервер, на устройстве ничего не скачивается.',
+  id: 'pc', engine: 'pc', label: 'Святогор', think: false, paramsText: '9 млрд',
+  description: '9 млрд параметров. Самый умный и быстрый: считает сервер, на устройстве ничего не скачивается.',
   sampling: { temperature: 0.7, topP: 0.9 },
 };
 let pcReady = false;
@@ -132,11 +132,11 @@ export function ensureModelLoaded(onProgress) {
   return p;
 }
 
-/** Признаки «сложного» вопроса: только на такие Core Max размышляет, на приветствия отвечает сразу. */
+/** Признаки «сложного» вопроса: только на такие Попович размышляет, на приветствия отвечает сразу. */
 const HARD = /(\d\s*[-+*/×÷^=]\s*\d|почему|зачем|докаж|реши|посчита|сколько|код|скрипт|напиши|сдела|создай|исправ|перепиш|алгоритм|логик|задач|объясни|сравни|план)/i;
-const needsThinking = (text) => text.length > 80 || HARD.test(text);
+export const needsThinking = (text) => text.length > 80 || HARD.test(text);
 
-export async function generate(messages, onEvent) {
+export async function generate(messages, onEvent, { think = false, search = false } = {}) {
   const entry = currentEntry();
   if (!entry) throw new Error('локальная модель не выбрана');
   const s = entry.sampling || {};
@@ -145,7 +145,7 @@ export async function generate(messages, onEvent) {
   const last = messages[messages.length - 1];
   const thinking = !!entry.think && st.settings.showThink && !!last && needsThinking(last.content);
   if (entry.engine === 'pc') {
-    const done = await pcGenerate(messages, { temperature, topP: s.topP ?? 0.9 }, onEvent);
+    const done = await pcGenerate(messages, { temperature, topP: s.topP ?? 0.9, think, search }, onEvent);
     if (done.stats.tokensPerSec) { st.tps = done.stats.tokensPerSec; renderMenuFooter(); }
     return { ...done, entry };
   }
@@ -229,7 +229,7 @@ function renderPill() {
   if (e && st.status === 'loading') extra = ` · ${Math.round(st.progress * 100)}%`;
   ui.pill.innerHTML =
     `<span class="model-dot ${dotClass()}"></span>` +
-    `<span class="model-name">part.ai</span>` +
+    `<span class="model-name">Ермолич</span>` +
     `<span class="model-sub">${esc(label)}${extra}</span>` +
     icon('chevron', 14, 'model-chev') +
     `<span class="model-bar" style="transform:scaleX(${e && st.status === 'loading' ? st.progress : 0})"></span>`;
@@ -288,7 +288,7 @@ function renderMenuFooter() {
   if (!f) return;
   const e = currentEntry();
   if (!e) { f.textContent = 'Режим «Облако»: сообщения уходят на сервер.'; return; }
-  if (e.engine === 'pc') { f.textContent = `Сообщения уходят на сервер part.ai.${st.tps ? ` · ${Math.round(st.tps)} ток/с` : ''}`; return; }
+  if (e.engine === 'pc') { f.textContent = `Сообщения уходят на сервер Ермолича.${st.tps ? ` · ${Math.round(st.tps)} ток/с` : ''}`; return; }
   const bits = [];
   if (st.status === 'error') bits.push(`ошибка загрузки: ${esc(st.error || '')}`);
   if (st.tps) bits.push(`${Math.round(st.tps)} ток/с на вашем устройстве`);

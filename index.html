@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="color-scheme" content="light dark">
-    <title>part.ai</title>
-    <meta name="description" content="part.ai — чат с нейросетью на русском: отвечает на вопросы, пишет тексты и код, показывает мини-страницы. Модель можно скачать и запускать прямо в браузере.">
+    <title>Ермолич Ай Ай</title>
+    <meta name="description" content="Ермолич Ай Ай — чат с нейросетью на русском: отвечает на вопросы, пишет тексты и код, показывает мини-страницы. Модель можно скачать и запускать прямо в браузере.">
 
     <!-- применяем тему и состояние панели до отрисовки, чтобы не мигало -->
     <script>
@@ -35,7 +35,7 @@
         <aside class="sidebar" id="sidebar" aria-label="История чатов">
             <div class="sb-head">
                 <button class="icon-btn" id="sb-close" type="button" title="Панель чатов" aria-label="Панель чатов"></button>
-                <a class="brand" href="./" id="brand" aria-label="part.ai"></a>
+                <a class="brand" href="./" id="brand" aria-label="Ермолич Ай Ай"></a>
             </div>
             <div class="sb-actions">
                 <button class="sb-new" id="new-chat-btn" type="button"></button>
@@ -60,13 +60,18 @@
 
             <main class="stage is-empty" id="stage">
                 <div class="scroll" id="scroll">
+                    <button class="greet" id="greet" type="button" title="Нажмите, чтобы назвать имя"></button>
                     <div class="thread" id="thread" role="log" aria-live="polite"></div>
                 </div>
                 <button class="to-bottom" id="to-bottom" type="button" aria-label="К последнему сообщению" hidden></button>
 
                 <div class="composer-wrap">
+                    <div class="attached" id="attached" hidden><img alt="Выбранное фото" /><button type="button" id="attached-x" aria-label="Убрать фото"></button></div>
                     <form class="composer" id="chat-form" autocomplete="off">
-                        <textarea id="message-input" class="composer-input" rows="1" placeholder="Спросить part.ai" aria-label="Сообщение"></textarea>
+                        <input type="file" id="photo-input" accept="image/*" hidden />
+                        <button type="button" class="tool" id="photo-btn" aria-label="Прикрепить фото" title="Прикрепить фото"></button>
+                        <button type="button" class="tool" id="search-btn" aria-label="Поиск в Википедии" title="Поиск в Википедии"></button>
+                        <textarea id="message-input" class="composer-input" rows="1" placeholder="Спросить Ермолича" aria-label="Сообщение"></textarea>
                         <button type="submit" class="send" id="send-btn" aria-label="Отправить" disabled></button>
                     </form>
                 </div>

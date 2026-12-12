@@ -1,6 +1,8 @@
 // Модель на компьютере-сервере: на устройстве ничего не скачивается и не считается.
 
 let current = null;
+const KEY = 'part-ai-server-key';
+const savedKey = () => { try { return localStorage.getItem(KEY) || ''; } catch { return ''; } };
 
 /** Есть ли сервер с моделью рядом. На обычном хостинге (без сервера) вернёт false. */
 export async function pcAvailable() {
@@ -12,20 +14,36 @@ export async function pcAvailable() {
   }
 }
 
+/** Ответ упёрся в предел длины: закрываем незаконченный блок кода и говорим об этом прямо. */
+export const cutNote = (answer) => `${(answer.match(/^```/gm) || []).length % 2 ? '\n```' : ''}\n\n*Ответ не поместился целиком. Напишите «продолжи».*`;
+
 export const pcStop = () => { if (current) current.abort(); };
 
-export async function pcGenerate(messages, { temperature, topP }, onEvent) {
+export async function pcGenerate(messages, { temperature, topP, think, search }, onEvent) {
   current = new AbortController();
   const { signal } = current;
   let tps = null;
+  let answer = '';
   try {
-    const res = await fetch('/__pc/chat', {
+    const post = (key) => fetch('/__pc/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages, temperature, topP }),
+      headers: { 'Content-Type': 'application/json', ...(key ? { 'X-Part-Key': encodeURIComponent(key) } : {}) },
+      body: JSON.stringify({ messages, temperature, topP, think, search }),
       signal,
     });
-    if (!res.ok) throw new Error(`код ${res.status}`);
+    let res = await post(savedKey());
+    // из интернета сервер пускает только по паролю: спрашиваем один раз и запоминаем
+    if (res.status === 401 && typeof window !== 'undefined') {
+      const key = (window.prompt('Пароль от сервера Ермолич Ай Ай') || '').trim();
+      if (key) {
+        res = await post(key);
+        if (res.status !== 401) try { localStorage.setItem(KEY, key); } catch { /* без памяти */ }
+      }
+    }
+    if (!res.ok) {
+      const info = await res.json().catch(() => ({}));
+      throw new Error(info.error || `код ${res.status}`);
+    }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
@@ -39,7 +57,10 @@ export async function pcGenerate(messages, { temperature, topP }, onEvent) {
         if (!line.trim()) continue;
         const data = JSON.parse(line);
         if (data.error) throw new Error(data.error);
-        if (data.message && data.message.content) onEvent({ type: 'text', text: data.message.content });
+        if (data.search) onEvent({ type: 'search', search: data.search });
+        if (data.message && data.message.thinking) onEvent({ type: 'think', text: data.message.thinking });
+        if (data.message && data.message.content) { answer += data.message.content; onEvent({ type: 'text', text: data.message.content }); }
+        if (data.done_reason === 'length') onEvent({ type: 'text', text: cutNote(answer) });
         if (data.done && data.eval_duration) tps = data.eval_count / (data.eval_duration / 1e9);
       }
     }

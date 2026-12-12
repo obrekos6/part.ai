@@ -30,3 +30,22 @@ test('ответ сервера собирается из кусков, даже
     globalThis.fetch = real;
   }
 });
+
+test('длинная история обрезается с начала, оборванный код закрывается', async () => {
+  const { cleanMessages } = await import('../server/pc-model.js');
+  const { cutNote } = await import('../src/js/pc.js');
+  const big = 'x'.repeat(19000);
+  const out = cleanMessages([{ role: 'user', content: big }, { role: 'assistant', content: big }, { role: 'user', content: 'продолжи' }]);
+  assert.deepEqual(out.map((m) => m.content), ['продолжи']);
+  assert.ok(cutNote('```html\n<p>').startsWith('\n```'));
+  assert.ok(!cutNote('готово').includes('```'));
+});
+
+test('план нужен только для задач', async () => {
+  const { isTask } = await import('../server/pc-model.js');
+  const u = (content, extra) => [{ role: 'user', content, ...extra }];
+  assert.ok(isTask(u('сделай игру кликер')));
+  assert.ok(!isTask(u('как ты думаешь, из какой игры этот персонаж?')));
+  assert.ok(!isTask(u('сделай это', { images: ['x'] })));
+  assert.ok(!isTask(u('напиши поздравление')));
+});

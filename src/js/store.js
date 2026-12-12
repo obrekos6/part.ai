@@ -15,6 +15,7 @@ const clean = (m) => ({
   role: m.role === 'user' ? 'user' : 'assistant',
   content: String(m.content ?? ''),
   think: m.think ? String(m.think) : undefined,
+  thumb: typeof m.thumb === 'string' && m.thumb.startsWith('data:image/') ? m.thumb : undefined,
   meta: m.meta && typeof m.meta === 'object' ? m.meta : undefined,
   ts: +m.ts || Date.now(),
 });

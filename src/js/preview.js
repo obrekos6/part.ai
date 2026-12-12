@@ -19,7 +19,7 @@ function buildDoc(lang, code) {
   if (l === 'svg') return `<!DOCTYPE html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh">${code}</body></html>`;
   if (l === 'css') return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>${code}</style></head><body><div style="${base};padding:16px;color:#555">Стили применены к пустой странице: разметки в блоке нет.</div></body></html>`;
   // javascript
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body style="${base};padding:16px"><div id="app"></div><script>try{${code.replace(/<\/script/gi, '<\\/script')}}catch(e){document.body.insertAdjacentHTML('beforeend','<pre style="color:#c00;white-space:pre-wrap">'+String(e)+'</pre>')}<\/script></body></html>`;
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body style="${base};padding:16px"><div id="app"></div><pre id="out" style="white-space:pre-wrap;font:14px/1.6 ui-monospace,Consolas,monospace"></pre><script>['log','info','warn','error'].forEach(function(k){console[k]=function(){document.getElementById('out').textContent+=Array.prototype.map.call(arguments,function(a){try{return typeof a==='object'?JSON.stringify(a):String(a)}catch(e){return String(a)}}).join(' ')+'\\n'}});<\/script><script>try{${code.replace(/<\/script/gi, '<\\/script')}}catch(e){document.body.insertAdjacentHTML('beforeend','<pre style="color:#c00;white-space:pre-wrap">'+String(e)+'</pre>')}<\/script></body></html>`;
 }
 
 // Перехватываем ошибки кода внутри предпросмотра: человек видит, что именно сломалось, и может одним нажатием попросить модель исправить.
@@ -78,10 +78,11 @@ function draw() {
   body.append(frame);
 }
 
-export function openPreview(file, lang, code) {
+export function openPreview(file, lang, code, tab = 'view') {
   ensure();
-  state = { file, lang, code, tab: 'view' };
+  state = { file, lang, code, tab: isPreviewable(lang) ? tab : 'code' };
   el.hidden = false;
+  el.querySelector('.pv-tab[data-tab="view"]').hidden = !isPreviewable(lang);
   draw();
   onOpenChange.forEach((f) => f(true));
 }
