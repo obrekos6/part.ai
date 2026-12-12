@@ -2,6 +2,7 @@ import { initTheme } from './theme.js';
 import { initSidebar } from './sidebar.js';
 import { initPlaceholder } from './placeholder.js';
 import { initChat } from './chat.js';
+import { initModelUI } from './model-ui.js';
 import { openPanel, closePanel } from './preview.js';
 
 // Динамический заголовок
@@ -13,6 +14,7 @@ initTheme();
 initSidebar();
 initPlaceholder();
 initChat();
+initModelUI();
 
 // В конце файла или где удобно
 window.partAi = { openPanel, closePanel };

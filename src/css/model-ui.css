@@ -1,0 +1,86 @@
+/* Выбор модели (шапка) и подпись под ответами локальной модели */
+
+.model-switch { margin-left: auto; position: relative; flex-shrink: 0; }
+
+.model-pill {
+    position: relative; display: flex; align-items: center; gap: 8px; max-width: 100%;
+    padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border-color);
+    background-color: var(--btn-bg); color: var(--text-primary); cursor: pointer;
+    font-family: 'Manrope', sans-serif; font-size: 13px; font-weight: 600; line-height: 1;
+    overflow: hidden; transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+.model-pill:hover { background-color: var(--btn-hover); }
+.model-pill:active { transform: scale(0.98); }
+.model-pill .model-name { white-space: nowrap; }
+.model-pill .model-sub { color: var(--text-muted); font-weight: 500; white-space: nowrap; }
+.model-pill .model-chev { width: 14px; height: 14px; color: var(--text-muted); flex-shrink: 0; transition: transform 0.2s ease; }
+.model-pill[aria-expanded="true"] .model-chev { transform: rotate(180deg); }
+.model-bar {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent);
+    transform-origin: left center; transform: scaleX(0); transition: transform 0.15s linear;
+}
+
+.model-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--text-muted); }
+.model-dot.ready { background: #3fa564; box-shadow: 0 0 0 3px rgba(63, 165, 100, 0.18); }
+.model-dot.loading { background: var(--accent); animation: modelPulse 1s ease-in-out infinite; }
+.model-dot.error { background: #d9534f; }
+.model-dot.cloud { background: transparent; border: 2px solid var(--accent); }
+@keyframes modelPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
+
+.model-menu {
+    position: absolute; right: 0; top: calc(100% + 10px); width: 360px; max-width: calc(100vw - 24px);
+    max-height: calc(100vh - var(--header-height) - 24px); overflow-y: auto; z-index: 60;
+    background: var(--btn-bg); border: 1px solid var(--border-color); border-radius: 16px; padding: 8px;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.16); font-family: 'Manrope', sans-serif;
+    animation: iosSpringAppear 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.model-menu[hidden] { display: none; }
+.model-menu-head { padding: 8px 10px 2px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.model-note { padding: 4px 10px 8px; font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
+.model-note b { color: var(--text-primary); font-weight: 600; }
+.model-sep { height: 1px; background: var(--border-color); margin: 6px 4px; }
+
+.model-item {
+    position: relative; display: flex; gap: 12px; width: 100%; text-align: left; align-items: flex-start;
+    padding: 10px; border-radius: 12px; border: none; background: none; color: var(--text-primary);
+    cursor: pointer; font: inherit; overflow: hidden; transition: background-color 0.15s ease;
+}
+.model-item:hover { background: var(--btn-hover); }
+.model-item.selected { background: var(--accent-soft); }
+.model-radio { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--border-hover, var(--text-muted)); flex-shrink: 0; margin-top: 2px; position: relative; }
+.model-item.selected .model-radio { border-color: var(--accent); }
+.model-item.selected .model-radio::after { content: ''; position: absolute; inset: 2px; border-radius: 50%; background: var(--accent); }
+.model-item-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.model-item-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 14px; }
+.model-item-title b { font-weight: 700; }
+.model-item-title i { font-style: normal; color: var(--text-muted); font-size: 12px; font-weight: 600; }
+.model-item-desc { font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
+.model-item-meta { font-size: 11.5px; color: var(--text-muted); }
+.model-badge { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--btn-hover); color: var(--text-secondary); letter-spacing: 0.02em; }
+.model-badge.ok { background: rgba(63, 165, 100, 0.16); color: #2f8a52; }
+[data-theme="dark"] .model-badge.ok { color: #6fd596; }
+.model-item-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); transform-origin: left center; transform: scaleX(0); transition: transform 0.15s linear; }
+
+.model-settings { display: flex; flex-direction: column; gap: 10px; padding: 6px 10px 4px; }
+.model-row { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-secondary); }
+.model-row span { flex-shrink: 0; }
+.model-row input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.model-row output { width: 40px; text-align: right; color: var(--text-primary); font-weight: 600; font-size: 12.5px; }
+.model-row.check { cursor: pointer; }
+.model-row.check input { accent-color: var(--accent); width: 15px; height: 15px; }
+.model-foot { padding: 8px 10px 6px; font-size: 11.5px; line-height: 1.5; color: var(--text-muted); }
+
+/* подпись под ответом локальной модели + кнопка «стоп» */
+.local-meta { margin-top: 8px; font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.local-stop {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border-color);
+    background: var(--btn-bg); color: var(--text-secondary); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
+}
+.local-stop:hover { background: var(--btn-hover); color: var(--text-primary); }
+.local-stop i { width: 8px; height: 8px; border-radius: 2px; background: currentColor; display: inline-block; }
+.typing-indicator.loading-model { letter-spacing: normal !important; font-size: 13px !important; font-family: 'Manrope', sans-serif; }
+
+@media (max-width: 480px) {
+    .model-pill .model-sub { display: none; }
+    .model-pill { padding: 7px 10px; }
+}

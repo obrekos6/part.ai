@@ -1,0 +1,14 @@
+{
+  "id": "v2",
+  "version": 2,
+  "nick": "Троечник",
+  "description": "Первый обученный трансформер: 2 слоя, учится только на ручных диалогах. Зубрит, но уже слушает вопрос.",
+  "model": {"dim": 128, "layers": 2, "heads": 4, "ff": 352, "ctx": 384},
+  "bpe_merges": 900,
+  "think": false,
+  "data": [
+    {"golden": "data/golden/*.txt", "repeat": 14, "augment": true}
+  ],
+  "train": {"steps": 1500, "batch_tokens": 4096, "lr": 0.003, "min_lr_frac": 0.1, "warmup": 60, "wd": 0.05, "ema": 0.99, "eval_every": 250, "log_every": 50, "seed": 1, "bf16": true},
+  "sampling": {"temperature": 0.7, "topK": 40, "topP": 0.92, "repeatPenalty": 1.05}
+}

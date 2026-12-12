@@ -1,0 +1,50 @@
+{
+  "format": "part-mini-manifest/1",
+  "default": "v2",
+  "models": [
+    {
+      "id": "v1",
+      "version": 1,
+      "nick": "Двоечник",
+      "file": "part-v1.pmb",
+      "bytes": 29200,
+      "sha256": "7c9a36a4fdf5b23eea634fa379280fb2b96dbb8bb6d727239f5fe3d4ba61509c",
+      "params": 25992,
+      "paramsText": "26 тыс.",
+      "layers": 0,
+      "dim": 114,
+      "ctx": 384,
+      "vocab": 114,
+      "think": false,
+      "description": "Без обучения: веса вписаны вручную. Помнит около сотни слов и складывает из них весёлую чепуху.",
+      "sampling": {
+        "temperature": 1,
+        "topK": 12,
+        "topP": 0.95,
+        "repeatPenalty": 1.1
+      }
+    },
+    {
+      "id": "v2",
+      "version": 2,
+      "nick": "Троечник",
+      "file": "part-v2.pmb",
+      "bytes": 580832,
+      "sha256": "d7b0efcdb5cf899fcc9f03fa620de95013bd9c9d2a969e8e6fb0461b4b386f04",
+      "params": 552064,
+      "paramsText": "552 тыс.",
+      "layers": 2,
+      "dim": 128,
+      "ctx": 384,
+      "vocab": 1172,
+      "think": false,
+      "description": "Первый обученный трансформер: 2 слоя, учится только на ручных диалогах. Зубрит, но уже слушает вопрос.",
+      "sampling": {
+        "temperature": 0.7,
+        "topK": 40,
+        "topP": 0.92,
+        "repeatPenalty": 1.05
+      }
+    }
+  ]
+}

@@ -1,3 +1,6 @@
+import { isLocalSelected, currentEntry, ensureModelLoaded, generate, stopGenerating, fallbackToCloud } from './model-ui.js';
+import { safetyReply } from './llm/guard.js';
+
 const form = document.getElementById('chat-form');
 const input = document.getElementById('message-input');
 const sendBtn = document.getElementById('send-btn');
@@ -525,9 +528,12 @@ function showTypingIndicator() {
   typingIndicator.textContent = '...';
   messagesContainer.appendChild(typingIndicator);
 
+  const indicator = typingIndicator;
   requestAnimationFrame(() => {
-    typingIndicator.style.opacity = '1';
-    typingIndicator.style.transform = 'translateY(0)';
+    /* ответ мог прийти раньше первого кадра (локальная модель быстрая) — индикатора уже нет */
+    if (!indicator.isConnected) return;
+    indicator.style.opacity = '1';
+    indicator.style.transform = 'translateY(0)';
   });
 
   scrollArea.scrollTop = scrollArea.scrollHeight;
@@ -655,8 +661,169 @@ function restoreAllMessages() {
   scrollArea.scrollTop = scrollArea.scrollHeight;
 }
 
+/* ------------------------------------------------------------------------------------------
+   Локальная модель part-mini: весь ответ считается в браузере (Web Worker), на сервер ничего не уходит.
+   Если модель не загрузилась — тихо падаем обратно на облако (см. streamResponse).
+------------------------------------------------------------------------------------------- */
+const CLOUD_FALLBACK = Symbol('cloud-fallback');
+let localRun = null;
+
+function createAssistantBubble() {
+  const el = document.createElement('div');
+  el.className = 'chat-message';
+  el.id = 'streaming-message';
+  el.style.cssText = `
+    padding: 12px 16px;
+    border-radius: 14px;
+    max-width: 85%;
+    word-wrap: break-word;
+    font-size: 14px;
+    line-height: 1.6;
+    align-self: flex-start;
+    background-color: var(--btn-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    opacity: 0;
+    transform: translateY(20px);
+  `;
+  messagesContainer.appendChild(el);
+  requestAnimationFrame(() => {
+    el.style.transition = 'opacity 0.35s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)';
+    el.style.opacity = '1';
+    el.style.transform = 'translateY(0)';
+  });
+  const content = document.createElement('div');
+  el.appendChild(content);
+  return { el, content };
+}
+
+function setTypingStatus(text) {
+  if (!typingIndicator) return;
+  typingIndicator.classList.add('loading-model');
+  typingIndicator.textContent = text;
+}
+
+function rememberAssistant(text) {
+  messageHistory.push({ role: 'assistant', content: text });
+  if (messageHistory.length > MAX_HISTORY) {
+    messageHistory = messageHistory.slice(-MAX_HISTORY);
+  }
+  allMessages.push({ text, isUser: false });
+  saveToStorage();
+}
+
+async function streamLocalResponse() {
+  /* серьёзные темы — без шуток: готовый бережный ответ вместо модели */
+  const lastMsg = messageHistory[messageHistory.length - 1];
+  const careful = lastMsg && lastMsg.role === 'user' ? safetyReply(lastMsg.content) : null;
+  if (careful) {
+    showTypingIndicator();
+    await sleep(600);
+    hideTypingIndicator();
+    addMessage(careful, false);
+    messageHistory.push({ role: 'assistant', content: careful });
+    return careful;
+  }
+
+  showTypingIndicator();
+  const shownAt = performance.now();
+  try {
+    await ensureModelLoaded((p) => {
+      const mb = (n) => (n / 1048576).toFixed(1).replace('.', ',');
+      if (p.phase === 'download') {
+        const pct = Math.round((100 * p.loaded) / (p.total || p.loaded || 1));
+        setTypingStatus(`Скачиваю «${p.entry.nick}» — ${pct}% (${mb(p.loaded)} из ${mb(p.total)} МБ). Это один раз.`);
+      } else if (p.phase === 'cache') {
+        setTypingStatus(`Достаю «${p.entry.nick}» из кэша…`);
+      } else {
+        setTypingStatus(`«${p.entry.nick}» просыпается…`);
+      }
+    });
+  } catch (err) {
+    console.warn('Локальная модель не загрузилась, переключаюсь на облако:', err);
+    hideTypingIndicator();
+    fallbackToCloud();
+    return CLOUD_FALLBACK;
+  }
+  const shown = performance.now() - shownAt;
+  if (shown < 350) await sleep(350 - shown); /* чтобы «...» не мигало */
+  hideTypingIndicator();
+
+  const { el: bubble, content } = createAssistantBubble();
+  const meta = document.createElement('div');
+  meta.className = 'local-meta';
+  const stopBtn = document.createElement('button');
+  stopBtn.type = 'button';
+  stopBtn.className = 'local-stop';
+  stopBtn.innerHTML = '<i></i>Остановить';
+  stopBtn.addEventListener('click', () => stopGenerating());
+  meta.appendChild(stopBtn);
+  bubble.appendChild(meta);
+
+  let fullText = '';
+  let thinkingBlock = null;
+  let raf = 0;
+  const paint = () => {
+    raf = 0;
+    renderMessageContent(content, fullText, false);
+    if (hasCodeBlock(fullText)) bubble.style.maxWidth = '100%';
+    scrollArea.scrollTop = scrollArea.scrollHeight;
+  };
+  const finishThinking = () => {
+    if (thinkingBlock && !thinkingBlock.el.classList.contains('done')) thinkingBlock.finish();
+  };
+
+  let result = null;
+  try {
+    result = await generate(messageHistory, (ev) => {
+      if (ev.type === 'think') {
+        if (!thinkingBlock) {
+          thinkingBlock = createThinkingBlock('Думаю');
+          bubble.insertBefore(thinkingBlock.el, content);
+          thinkingBlock.show();
+        }
+        thinkingBlock.appendText(ev.text);
+        scrollArea.scrollTop = scrollArea.scrollHeight;
+      } else if (ev.type === 'text') {
+        finishThinking();
+        fullText += ev.text;
+        if (!raf) raf = requestAnimationFrame(paint);
+      }
+    });
+  } catch (err) {
+    console.error('Ошибка локальной модели:', err);
+  }
+
+  if (raf) cancelAnimationFrame(raf);
+  finishThinking();
+  fullText = fullText.trim();
+
+  if (!fullText) {
+    bubble.remove();
+    return '';
+  }
+  paint();
+  bubble.removeAttribute('id');
+  const nick = (result && result.entry && result.entry.nick) || (currentEntry() && currentEntry().nick) || 'part-mini';
+  const tps = result && result.stats && result.stats.tokensPerSec;
+  meta.textContent = `${nick} · в вашем браузере${tps ? ` · ${Math.round(tps)} ток/с` : ''}${result && result.stopped ? ' · остановлено' : ''}`;
+  rememberAssistant(fullText);
+  return fullText;
+}
+
 /* stream response - no error messages, just typing indicator */
 async function streamResponse() {
+  if (isLocalSelected()) {
+    localRun = streamLocalResponse();
+    let res;
+    try {
+      res = await localRun;
+    } finally {
+      localRun = null;
+    }
+    if (res !== CLOUD_FALLBACK) return res;
+  }
+
   let fullText = '';
   let reasoningText = '';
   let thinkingBlock = null;
@@ -938,6 +1105,11 @@ function initChat() {
     sendBtn.classList.remove('active');
     input.focus();
 
+    if (localRun) {
+      stopGenerating();
+      try { await localRun; } catch { /* уже обработано */ }
+    }
+
     if (!chatStarted) {
       await transitionToChat();
     }
@@ -979,6 +1151,10 @@ function initChat() {
 
   window.addEventListener('beforeunload', () => {
     if (animationId) cancelAnimationFrame(animationId);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && localRun) stopGenerating();
   });
 
   const newChatBtn = document.getElementById('new-chat-btn');
