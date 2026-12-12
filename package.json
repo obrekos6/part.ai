@@ -11,5 +11,8 @@
   "devDependencies": {
     "supabase": "^2.109.1",
     "vite": "^8.1.1"
+  },
+  "dependencies": {
+    "@mlc-ai/web-llm": "^0.2.89"
   }
 }

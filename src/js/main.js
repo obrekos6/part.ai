@@ -1,18 +1,22 @@
+import * as store from './store.js';
 import { initTheme } from './theme.js';
 import { initSidebar } from './sidebar.js';
-import { initPlaceholder } from './placeholder.js';
-import { initChat } from './chat.js';
-import { openPanel, closePanel } from './preview.js';
+import { initChat, showChat, newChat } from './chat.js';
+import { initModelUI } from './model-ui.js';
+import { closePreview } from './preview.js';
+import { initSheet } from './sheet.js';
+import { initAurora } from './aurora.js';
 
-// Динамический заголовок
-const titles = ["Чем может помочь part.ai?", "Что сегодня создадим?", "Есть идея?", "О чём думаешь?"];
-document.getElementById('dynamic-title').innerText = titles[Math.floor(Math.random() * titles.length)];
-
-// Инициализация всех модулей
+store.load();
 initTheme();
-initSidebar();
-initPlaceholder();
+initAurora();
+initSidebar({
+  onNew: () => newChat(),
+  onOpen: (id) => showChat(id),
+  onActiveRemoved: () => showChat(null),
+});
 initChat();
+initSheet();
+initModelUI();
 
-// В конце файла или где удобно
-window.partAi = { openPanel, closePanel };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });

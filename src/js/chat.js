@@ -1,992 +1,501 @@
-const form = document.getElementById('chat-form');
-const input = document.getElementById('message-input');
-const sendBtn = document.getElementById('send-btn');
-const inputBox = document.getElementById('chat-form');
-const centerContent = document.querySelector('.center-content');
-const title = document.getElementById('dynamic-title');
-const subtitle = document.querySelector('.subtitle');
-const inputContainer = document.querySelector('.input-container');
+// Чат: отправка сообщений, потоковый вывод ответа (локальная модель или облако), история, копирование, повтор.
+import * as store from './store.js';
+import { icon, logoMark } from './icons.js';
+import { h, $, toast, copyText, flashButton } from './ui-kit.js';
+import { splitBlocks, renderMarkdown } from './markdown.js';
+import { highlight } from './highlight.js';
+import { openPreview, isPreviewable } from './preview.js';
+import {
+  isLocalSelected, currentEntry, ensureModelLoaded, generate, stopGenerating, fallbackToCloud, cloudAvailable,
+  labelOf, onModelState, modelState,
+} from './model-ui.js';
+import { safetyReply } from './llm/guard.js';
+import { auroraIdle, waveStart, waveEnd, auroraPulse } from './aurora.js';
 
 const ASK_AI_URL = 'https://ymgxlmeqtpyfgxvcclun.supabase.co/functions/v1/ask-ai';
 const MAX_HISTORY = 20;
-const STORAGE_KEY = 'part-ai-chat';
 
-let chatStarted = false;
-let messageHistory = [];
-let allMessages = [];
-let codeBlockCounter = 0;
+const SUGGESTIONS = [
+  'Объясни простыми словами, как работает интернет',
+  'Напиши игру «Змейка» на HTML',
+  'Составь план изучения английского на 3 месяца',
+  'Помоги написать вежливое письмо',
+  'Сравни Python и JavaScript для новичка',
+  'Придумай название для кофейни',
+  'Сделай HTML-страницу с калькулятором',
+  'Что ты умеешь?',
+];
 
-const PREVIEWABLE_LANGS = new Set(['html', 'htm', 'css', 'js', 'javascript']);
+let stage, scroll, thread, input, form, sendBtn, toBottom, titleEl, welcomeSub;
+let stick = true;
+let run = null; // текущая генерация: {stopped, abort, promise}
 
-/* localStorage */
-function loadFromStorage() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const data = JSON.parse(saved);
-      allMessages = data.allMessages || [];
-      messageHistory = data.messageHistory || [];
-      return data.chatStarted || false;
-    }
-  } catch (e) {
-    localStorage.removeItem(STORAGE_KEY);
+const isEmpty = () => stage.classList.contains('is-empty');
+const nearBottom = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
+const follow = () => { if (stick) scroll.scrollTop = scroll.scrollHeight; };
+const jumpToBottom = () => { stick = true; scroll.scrollTop = scroll.scrollHeight; toBottom.hidden = true; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ───────────────────────────── отрисовка сообщений ───────────────────────────── */
+function makeText(content) {
+  return h('div', { class: 'md', html: renderMarkdown(content) });
+}
+
+function makeCode(seg) {
+  const copy = h('button', { class: 'code-btn', type: 'button', title: 'Копировать код', html: `${icon('copy', 15)}Копировать` });
+  copy.addEventListener('click', async () => {
+    if (await copyText(seg.code)) {
+      copy.classList.add('ok');
+      copy.innerHTML = `${icon('check', 15)}Скопировано`;
+      setTimeout(() => { copy.classList.remove('ok'); copy.innerHTML = `${icon('copy', 15)}Копировать`; }, 1400);
+    } else toast('Не удалось скопировать', { name: 'x' });
+  });
+  const head = h('div', { class: 'code-head' }, h('span', { class: 'name', text: seg.file }));
+  if (seg.closed && isPreviewable(seg.lang)) {
+    const run = h('button', { class: 'code-btn primary', type: 'button', title: 'Открыть предпросмотр', html: `${icon('eye', 15)}Предпросмотр` });
+    run.addEventListener('click', () => openPreview(seg.file, seg.lang, seg.code));
+    head.append(run);
   }
-  return false;
+  head.append(copy);
+  return h('div', { class: 'code' }, head, h('pre', {}, h('code', { html: highlight(seg.code, seg.lang) })));
 }
 
-function saveToStorage() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      allMessages,
-      messageHistory,
-      chatStarted,
-    }));
-  } catch (e) {}
+function createUser(msg) {
+  return h('article', { class: 'msg user', dataset: { id: msg.id } }, h('div', { class: 'bubble', text: msg.content }));
 }
 
-/* DOM skeleton */
-let scrollArea = document.getElementById('chat-scroll-area');
-if (!scrollArea) {
-  scrollArea = document.createElement('div');
-  scrollArea.id = 'chat-scroll-area';
-  scrollArea.style.cssText = `
-    flex: 1;
-    overflow-y: auto;
-    display: none;
-    padding: 0 24px 16px 24px;
-    width: 100%;
-    min-height: 0;
-  `;
-  centerContent.insertBefore(scrollArea, inputContainer);
+function createBot(msg) {
+  const el = h('article', { class: 'msg bot', dataset: { id: msg ? msg.id : '' } });
+  const body = h('div', { class: 'bot-body' });
+  el.append(body);
+  const view = { el, body, nodes: [], think: null, status: null, foot: null, caret: null };
+
+  // null — убрать; '' — только крутящийся индикатор; строка — индикатор и пояснение (например, загрузка модели)
+  view.setStatus = (text, progress) => {
+    if (text === null || text === undefined) { if (view.status) { view.status.remove(); view.status = null; } return; }
+    if (!view.status) {
+      view.status = h('div', { class: 'status' }, h('span', { class: 'loader', html: '<i></i><i></i><i></i>' }), h('span', { class: 'st-text' }), h('span', { class: 'loadbar', hidden: true, html: '<i></i>' }));
+      el.insertBefore(view.status, body);
+    }
+    const t = view.status.querySelector('.st-text');
+    t.textContent = text;
+    t.hidden = !text;
+    const bar = view.status.querySelector('.loadbar');
+    bar.hidden = progress == null;
+    if (progress != null) bar.firstChild.style.transform = `scaleX(${Math.max(0.03, Math.min(1, progress))})`;
+  };
+
+  view.setThink = (text, live, secs) => {
+    if (!view.think) {
+      view.think = h('details', { class: 'think' },
+        h('summary', { html: `${icon('bulb', 16)}<span>Размышления</span><span class="think-time"></span>${icon('chevron', 16, 'chev')}` }),
+        h('div', { class: 'think-body' }));
+      view.think.open = true;
+      el.insertBefore(view.think, body);
+    }
+    view.think.classList.toggle('live', !!live);
+    view.think.querySelector('.think-body').textContent = text;
+    view.think.querySelector('.think-time').textContent = secs ? `· ${secs.toFixed(1).replace('.', ',')} с` : '';
+    if (!live && view.think.dataset.closed !== '1') { view.think.open = false; view.think.dataset.closed = '1'; }
+    if (live) { const b = view.think.querySelector('.think-body'); b.scrollTop = b.scrollHeight; }
+  };
+
+  view.setText = (text, streaming) => {
+    const segs = splitBlocks(text);
+    for (let i = 0; i < segs.length; i++) {
+      const sg = segs[i];
+      const key = sg.type === 'text' ? `t:${sg.content}` : `c:${sg.lang}|${sg.file}|${sg.closed}|${sg.code}`;
+      if (view.nodes[i] && view.nodes[i].key === key) continue;
+      const node = sg.type === 'text' ? makeText(sg.content) : makeCode(sg);
+      if (view.nodes[i]) view.nodes[i].el.replaceWith(node);
+      else body.append(node);
+      view.nodes[i] = { key, el: node };
+    }
+    while (view.nodes.length > segs.length) view.nodes.pop().el.remove();
+    if (streaming) {
+      if (!view.caret) view.caret = h('span', { class: 'caret' });
+      const last = view.nodes[view.nodes.length - 1];
+      const host = last && last.el.classList.contains('md') ? last.el.lastElementChild || last.el : body;
+      if (view.caret.parentNode !== host) host.append(view.caret);
+    } else if (view.caret) { view.caret.remove(); view.caret = null; }
+  };
+
+  view.setError = (text, retry) => {
+    view.setStatus(null);
+    const box = h('div', { class: 'msg-error', html: `${icon('wifiOff', 18)}<span></span>` });
+    box.lastChild.textContent = text;
+    if (retry) {
+      const b = h('button', { class: 'btn', type: 'button', text: 'Повторить' });
+      b.addEventListener('click', () => { box.remove(); retry(); });
+      box.append(b);
+    }
+    el.append(box);
+  };
+
+  view.setFoot = (m, isLast) => {
+    if (view.foot) view.foot.remove();
+    const foot = h('div', { class: 'msg-foot' });
+    const copy = h('button', { class: 'act', type: 'button', title: 'Копировать', 'aria-label': 'Копировать ответ', html: icon('copy', 16) });
+    copy.addEventListener('click', async () => {
+      if (await copyText(m.content)) flashButton(copy); else toast('Не удалось скопировать', { name: 'x' });
+    });
+    foot.append(copy);
+    if (isLast) {
+      const re = h('button', { class: 'act', type: 'button', 'data-act': 'regen', title: 'Ответить заново', 'aria-label': 'Ответить заново', html: icon('refresh', 16) });
+      re.addEventListener('click', () => { regenerate(m.id); });
+      foot.append(re);
+    }
+    const meta = m.meta || {};
+    const bits = [];
+    if (meta.model) bits.push(meta.model);
+    bits.push(meta.source === 'cloud' ? 'облако' : 'в вашем браузере');
+    if (meta.tps) bits.push(`${Math.round(meta.tps)} ток/с`);
+    if (meta.stopped) bits.push('остановлено');
+    foot.append(h('span', { class: 'meta', text: bits.join(' · ') }));
+    el.append(foot);
+    view.foot = foot;
+    if (isLast) el.append(h('p', { class: 'disclaimer', text: 'part.ai — небольшая нейросеть и может ошибаться. Проверяйте важное.' }));
+  };
+
+  if (msg) {
+    if (msg.think) view.setThink(msg.think, false, msg.meta && msg.meta.thinkSecs);
+    view.setText(msg.content, false);
+  }
+  return view;
 }
 
-let messagesContainer = document.getElementById('chat-messages');
-if (!messagesContainer) {
-  messagesContainer = document.createElement('div');
-  messagesContainer.id = 'chat-messages';
-  messagesContainer.style.cssText = `
-    width: 100%;
-    max-width: min(680px, 90vw);
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  `;
-  scrollArea.appendChild(messagesContainer);
+/* ───────────────────────────── сервер (облако) ───────────────────────────── */
+async function cloudStream(history, onThink, onText, signal) {
+  const post = () => fetch(ASK_AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: history }), signal });
+  let res = await post();
+  if (!res.ok) res = await post();
+  if (!res.ok) throw new Error(`Сервер не ответил (${res.status})`);
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() || '';
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      const data = line.slice(6);
+      if (data === '[DONE]') continue;
+      try {
+        const delta = (JSON.parse(data).choices || [{}])[0].delta || {};
+        const r = delta.reasoning || delta.reasoning_content;
+        if (r) onThink(r);
+        if (delta.content) onText(delta.content);
+      } catch { /* неполная строка */ }
+    }
+  }
 }
 
-function escapeHtml(str) {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+/* ───────────────────────────── генерация ответа ───────────────────────────── */
+function setBusy(on) {
+  document.body.classList.toggle('busy', on);
+  refreshSend(on);
 }
 
-/* code block parsing */
-const CODE_BLOCK_RE = /```([a-zA-Z0-9_+-]*)(?::([^\n`]+))?\n([\s\S]*?)```/g;
+function refreshSend(busy = !!run) {
+  const has = input.value.trim().length > 0;
+  const stop = busy && !has;
+  sendBtn.classList.toggle('stop', stop);
+  sendBtn.disabled = !busy && !has;
+  sendBtn.innerHTML = icon(stop ? 'stop' : 'arrowUp', stop ? 20 : 19);
+  sendBtn.setAttribute('aria-label', stop ? 'Остановить' : 'Отправить');
+}
 
-const EXT_BY_LANG = {
-  html: 'html', htm: 'html',
-  css: 'css',
-  js: 'js', javascript: 'js', jsx: 'jsx',
-  ts: 'ts', typescript: 'ts', tsx: 'tsx',
-  python: 'py', py: 'py',
-  json: 'json',
-  bash: 'sh', sh: 'sh', shell: 'sh',
-  java: 'java',
-  c: 'c', cpp: 'cpp', 'c++': 'cpp',
-  php: 'php',
-  sql: 'sql',
-  yaml: 'yml', yml: 'yml',
-  xml: 'xml',
-  md: 'md', markdown: 'md',
+async function stopRun() {
+  if (!run) return;
+  run.stopped = true;
+  stopGenerating();
+  if (run.abort) run.abort.abort();
+  try { await run.promise; } catch { /* уже обработано */ }
+}
+
+async function reply(chat) {
+  document.querySelectorAll('.act[data-act="regen"], .disclaimer').forEach((b) => b.remove());
+  const firstReply = !chat.messages.some((m) => m.role === 'assistant');
+  if (firstReply) waveStart();
+  const view = createBot(null);
+  thread.append(view.el);
+  stick = true;
+  follow();
+
+  const ctl = { stopped: false, abort: null, promise: null };
+  run = ctl;
+  setBusy(true);
+  ctl.promise = (async () => {
+    const history = chat.messages.map((m) => ({ role: m.role, content: m.content })).slice(-MAX_HISTORY);
+    const lastUser = history[history.length - 1];
+    let text = '';
+    let think = '';
+    let thinkStart = 0;
+    let thinkSecs = 0;
+    let raf = 0;
+    let tps = null;
+    let model = '';
+    let source = 'local';
+    const paint = () => {
+      raf = 0;
+      if (think) view.setThink(think, !text && !ctl.done, thinkSecs || (thinkStart ? (performance.now() - thinkStart) / 1000 : 0));
+      if (text) view.setText(text, true);
+      follow();
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(paint); };
+    const onThink = (t) => { if (!thinkStart) thinkStart = performance.now(); think += t; schedule(); };
+    const onText = (t) => {
+      if (thinkStart && !thinkSecs) thinkSecs = (performance.now() - thinkStart) / 1000;
+      if (!text) view.setStatus(null);
+      text += t;
+      auroraPulse(0.17);
+      schedule();
+    };
+
+    try {
+      view.setStatus('');
+      const careful = lastUser && lastUser.role === 'user' ? safetyReply(lastUser.content) : null;
+      if (careful) {
+        model = 'part.ai';
+        await sleep(500);
+        onText(careful);
+      } else {
+        let useCloud = !isLocalSelected();
+        if (!useCloud) {
+          try {
+            ctl.loading = true;
+            await ensureModelLoaded((p) => {
+              const name = labelOf(p.entry);
+              if (p.phase === 'download') view.setStatus(`Загружаю модель ${name} — один раз`, p.total ? p.loaded / p.total : 0);
+              else if (p.phase === 'cache') view.setStatus(`Открываю ${name} из кэша`);
+              else view.setStatus(`Запускаю ${name}`);
+            });
+          } catch (err) {
+            console.warn('Локальная модель не загрузилась:', err);
+            if (!cloudAvailable) throw new Error(`Не удалось загрузить модель: ${(err && err.message) || err}`);
+            fallbackToCloud();
+            useCloud = true;
+          } finally {
+            ctl.loading = false;
+          }
+        }
+        if (ctl.stopped) throw Object.assign(new Error('stopped'), { stopped: true });
+        view.setStatus('');
+        if (useCloud) {
+          source = 'cloud';
+          model = 'Облако';
+          ctl.abort = new AbortController();
+          await cloudStream(history, onThink, onText, ctl.abort.signal);
+        } else {
+          const entry = currentEntry();
+          model = labelOf(entry);
+          const r = await generate(history, (ev) => {
+            if (ev.type === 'think') onThink(ev.text);
+            else if (ev.type === 'text') onText(ev.text);
+          });
+          tps = r && r.stats && r.stats.tokensPerSec;
+          if (r && r.stopped) ctl.stopped = true;
+        }
+      }
+    } catch (err) {
+      if (!(err && (err.stopped || err.name === 'AbortError')) && !ctl.stopped) {
+        if (raf) cancelAnimationFrame(raf);
+        ctl.done = true;
+        const msg = (err && err.message) || String(err);
+        view.setError(text ? `Ответ прервался: ${msg}` : msg, () => reply(chat));
+        if (!text) { run = null; waveEnd(); setBusy(false); return; }
+      }
+    }
+
+    if (raf) cancelAnimationFrame(raf);
+    ctl.done = true;
+    text = text.trim();
+    view.setStatus(null);
+    if (think) view.setThink(think, false, thinkSecs);
+    if (!text) {
+      if (!view.el.querySelector('.msg-error')) {
+        if (ctl.stopped) view.el.remove();
+        else view.setError('Модель не смогла ответить. Попробуйте переформулировать вопрос.', () => reply(chat));
+      }
+    } else {
+      view.setText(text, false);
+      const m = store.addMessage(chat, { role: 'assistant', content: text, think: think || undefined, meta: { model, source, tps: tps || undefined, stopped: ctl.stopped || undefined, thinkSecs: thinkSecs || undefined } });
+      view.el.dataset.id = m.id;
+      view.setFoot(m, true);
+    }
+    follow();
+    if (run === ctl) run = null;
+    waveEnd();
+    setBusy(false);
+  })();
+  return ctl.promise;
+}
+
+async function regenerate(botId) {
+  const chat = store.active();
+  if (!chat) return;
+  if (run) await stopRun();
+  const last = chat.messages[chat.messages.length - 1];
+  if (!last || last.id !== botId) return;
+  store.truncateFrom(chat, botId);
+  const el = thread.querySelector(`.msg[data-id="${botId}"]`);
+  if (el) el.remove();
+  await reply(chat);
+}
+
+async function send(text) {
+  if (run) await stopRun();
+  const chat = store.ensureActive();
+  const um = store.addMessage(chat, { role: 'user', content: text });
+  setEmpty(false);
+  const u = createUser(um);
+  thread.append(u);
+  stick = true;
+  scroll.scrollTop = scroll.scrollHeight;
+  await reply(chat);
+}
+
+/* ───────────────────────────── экраны ───────────────────────────── */
+function setEmpty(on) {
+  stage.classList.toggle('is-empty', on);
+  auroraIdle(on);
+  toBottom.hidden = true;
+  const chat = store.active();
+  titleEl.textContent = on || !chat ? '' : chat.title;
+}
+
+export async function showChat(id) {
+  if (run) await stopRun();
+  const chat = id ? store.setActive(id) : store.setActive(null);
+  thread.innerHTML = '';
+  if (!chat || !chat.messages.length) {
+    setEmpty(true);
+    drawSuggestions();
+    drawRecent();
+    return;
+  }
+  chat.messages.forEach((m, i) => {
+    thread.append(m.role === 'user' ? createUser(m) : (() => {
+      const v = createBot(m);
+      v.setFoot(m, i === chat.messages.length - 1);
+      return v.el;
+    })());
+  });
+  setEmpty(false);
+  requestAnimationFrame(jumpToBottom);
+}
+
+export const newChat = async () => { await showChat(null); input.focus(); };
+
+function drawSuggestions() {
+  const box = $('#suggestions');
+  box.innerHTML = '';
+  [...SUGGESTIONS].sort(() => Math.random() - 0.5).slice(0, 4).forEach((t, i) => {
+    const b = h('button', { class: 'chip', type: 'button', text: t, style: `animation-delay:${0.08 * i + 0.15}s` });
+    b.addEventListener('click', () => { send(t); });
+    box.append(b);
+  });
+}
+
+const ago = (ts) => {
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'только что';
+  if (m < 60) return `${m} мин. назад`;
+  const hh = Math.round(m / 60);
+  if (hh < 24) return `${hh} ч. назад`;
+  const d = Math.round(hh / 24);
+  if (d === 1) return 'вчера';
+  if (d < 7) return `${d} дн. назад`;
+  return new Date(ts).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
 };
 
-function makeAutoNameCounter() {
-  const counts = {};
-  return function (lang) {
-    const key = (lang || 'txt').toLowerCase();
-    const ext = EXT_BY_LANG[key] || key || 'txt';
-    counts[ext] = (counts[ext] || 0) + 1;
-    const n = counts[ext];
-    return n === 1 ? `code.${ext}` : `code-${n}.${ext}`;
-  };
+/** Недавние чаты под полем ввода на пустом экране (на компьютере). */
+function drawRecent() {
+  const box = $('#recent');
+  if (!box) return;
+  box.innerHTML = '';
+  const cs = store.chats().filter((x) => x.messages.length).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
+  if (!cs.length) return;
+  box.append(h('div', { class: 'recent-head' }, h('span', { text: 'Недавние чаты' })));
+  for (const x of cs) {
+    const b = h('button', { class: 'rc', type: 'button' }, h('span', { class: 'rc-t', text: x.title }), h('span', { class: 'rc-d', text: ago(x.updatedAt) }));
+    b.addEventListener('click', () => showChat(x.id));
+    box.append(b);
+  }
 }
 
-function extractCodeBlocks(text) {
-  const segments = [];
-  let lastIndex = 0;
-  let match;
-  const nextAutoName = makeAutoNameCounter();
-
-  CODE_BLOCK_RE.lastIndex = 0;
-  while ((match = CODE_BLOCK_RE.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      segments.push({ type: 'text', content: text.slice(lastIndex, match.index) });
-    }
-
-    const lang = (match[1] || '').trim();
-    const explicitName = match[2] ? match[2].trim() : '';
-    const fileName = explicitName || nextAutoName(lang);
-
-    segments.push({
-      type: 'code',
-      lang,
-      fileName,
-      code: match[3].replace(/\n$/, ''),
-    });
-    lastIndex = CODE_BLOCK_RE.lastIndex;
-  }
-
-  if (lastIndex < text.length) {
-    segments.push({ type: 'text', content: text.slice(lastIndex) });
-  }
-
-  return segments;
+function drawWelcome() {
+  const s = modelState();
+  const e = currentEntry();
+  let t;
+  if (s.booting) t = '';
+  else if (!e) t = 'Облачная модель: сообщения отправляются на сервер.';
+  else if (s.status === 'loading') t = `Загружаю модель ${labelOf(e)}: ${Math.round(s.progress * 100)}% — это один раз, потом из кэша.`;
+  else if (s.status === 'error') t = `Не удалось загрузить модель: ${s.error || ''}`;
+  else t = `${labelOf(e)} работает прямо в вашем браузере — сообщения не покидают устройство.`;
+  welcomeSub.textContent = t;
 }
 
-function hasCodeBlock(text) {
-  return /```[a-zA-Z0-9_+-]*(?::[^\n`]+)?\n[\s\S]*?```/.test(text);
-}
+/* ───────────────────────────── запуск ───────────────────────────── */
+export function initChat() {
+  stage = $('#stage'); scroll = $('#scroll'); thread = $('#thread'); input = $('#message-input'); form = $('#chat-form');
+  sendBtn = $('#send-btn'); toBottom = $('#to-bottom'); titleEl = $('#topbar-title'); welcomeSub = $('#welcome-sub');
+  $('#welcome-logo').innerHTML = logoMark(64);
+  toBottom.innerHTML = icon('arrowDown', 19);
+  refreshSend();
+  const mainEl = $('#main');
 
-function parseMarkdown(text) {
-  const codeBlocks = [];
-  let html = text.replace(/```([a-zA-Z0-9+-]*)?\n?([\s\S]*?)```/g, (match, lang, code) => {
-    const idx = codeBlocks.length;
-    codeBlocks.push({ lang: (lang || '').trim(), code: escapeHtml(code).trimEnd() });
-    return `\x00CODEBLOCK${idx}\x00`;
-  });
+  scroll.addEventListener('scroll', () => {
+    mainEl.classList.toggle('scrolled', scroll.scrollTop > 4);
+    stick = nearBottom();
+    toBottom.hidden = stick || isEmpty();
+  }, { passive: true });
+  toBottom.addEventListener('click', jumpToBottom);
 
-  html = escapeHtml(html);
-
-  html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
-  html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
-  html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
-
-  html = html.replace(/^\s*---\s*$/gm, '<hr>');
-
-  const lines = html.split('\n');
-  const outLines = [];
-  let quoteBuf = [];
-
-  function flushQuote() {
-    if (quoteBuf.length) {
-      const content = quoteBuf.map(l => l.replace(/^> ?/, '')).join('<br>');
-      outLines.push(`<blockquote>${content}</blockquote>`);
-      quoteBuf = [];
-    }
-  }
-
-  for (const line of lines) {
-    if (line.startsWith('>')) {
-      quoteBuf.push(line);
-    } else {
-      flushQuote();
-      outLines.push(line);
-    }
-  }
-  flushQuote();
-  html = outLines.join('\n');
-
-  const listLines = html.split('\n');
-  const listOut = [];
-  let inList = false;
-  let listType = 'ul';
-  let listItems = [];
-
-  for (const line of listLines) {
-    const trimmed = line.trim();
-    const ulMatch = trimmed.match(/^[-*] (.*)$/);
-    const olMatch = trimmed.match(/^(\d+)\. (.*)$/);
-    const checkMatch = trimmed.match(/^[-*] \[([ xX])\] (.*)$/);
-
-    if (checkMatch) {
-      const checked = checkMatch[1].toLowerCase() === 'x';
-      const itemText = `<span class="md-check">${checked ? '☑' : '☐'}</span> ${checkMatch[2]}`;
-      if (!inList) { inList = true; listType = 'ul'; listItems = []; }
-      listItems.push(itemText);
-    } else if (ulMatch) {
-      if (!inList) { inList = true; listType = 'ul'; listItems = []; }
-      listItems.push(ulMatch[1]);
-    } else if (olMatch) {
-      if (!inList) { inList = true; listType = 'ol'; listItems = []; }
-      listItems.push(olMatch[2]);
-    } else {
-      if (inList) {
-        const tag = listType === 'ul' ? 'ul' : 'ol';
-        listOut.push(`<${tag}><li>${listItems.join('</li><li>')}</li></${tag}>`);
-        inList = false;
-        listItems = [];
-      }
-      listOut.push(line);
-    }
-  }
-  if (inList) {
-    const tag = listType === 'ul' ? 'ul' : 'ol';
-    listOut.push(`<${tag}><li>${listItems.join('</li><li>')}</li></${tag}>`);
-  }
-  html = listOut.join('\n');
-
-  const tableRegex = /^(\|.*\|)\n\|[-:\s|]+\n((?:\|.*\|\n?)+)/gm;
-  html = html.replace(tableRegex, (match, headerLine, bodyLines) => {
-    const headers = headerLine.split('|').map(s => s.trim()).filter(s => s);
-    const rows = bodyLines.trim().split('\n').map(row => {
-      return row.split('|').map(s => s.trim()).filter(s => s);
-    });
-    let tableHtml = '<table class="md-table"><thead><tr>';
-    headers.forEach(h => { tableHtml += `<th>${h}</th>`; });
-    tableHtml += '</tr></thead><tbody>';
-    rows.forEach(row => {
-      tableHtml += '<tr>';
-      row.forEach(cell => { tableHtml += `<td>${cell}</td>`; });
-      tableHtml += '</tr>';
-    });
-    tableHtml += '</tbody></table>';
-    return tableHtml;
-  });
-
-  html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-
-  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '<em>$1</em>');
-  html = html.replace(/~~(.+?)~~/g, '<del>$1</del>');
-  html = html.replace(/__(.+?)__/g, '<u>$1</u>');
-  html = html.replace(/`(.+?)`/g, '<code>$1</code>');
-
-  html = html.replace(/\x00CODEBLOCK(\d+)\x00/g, (match, idx) => {
-    const { lang, code } = codeBlocks[+idx];
-    return `<pre class="md-code-block"><code${lang ? ` class="language-${lang}"` : ''}>${code}</code></pre>`;
-  });
-
-  html = html.replace(/\n/g, '<br>');
-
-  return html;
-}
-
-const FILE_ICON_SVG = `<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
-
-/* create code block - like thinking block, no preview, no "show full" button */
-function createCodeBlock(lang, fileName, code) {
-  codeBlockCounter += 1;
-
-  const wrapper = document.createElement('div');
-  wrapper.className = 'code-block';
-
-  wrapper.innerHTML = `
-    <div class="code-block-header">
-      <div class="code-block-header-info">
-        ${FILE_ICON_SVG}
-        <span class="code-block-filename">${escapeHtml(fileName)}</span>
-        <span class="code-block-lang">${escapeHtml(lang || '')}</span>
-      </div>
-    </div>
-    <div class="code-block-body">
-      <pre class="code-block-code"><code></code></pre>
-    </div>
-  `;
-
-  wrapper.querySelector('.code-block-code code').textContent = code;
-
-  const bodyEl = wrapper.querySelector('.code-block-body');
-
-  /* auto-expand short code */
-  requestAnimationFrame(() => {
-    const codeEl = wrapper.querySelector('.code-block-code');
-    const COLLAPSED_MAX_HEIGHT = 108;
-    if (codeEl.scrollHeight <= COLLAPSED_MAX_HEIGHT) {
-      bodyEl.classList.add('expanded');
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const autosize = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 200)}px`; };
+  input.addEventListener('input', () => { autosize(); refreshSend(); auroraPulse(0.07); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse) {
+      e.preventDefault();
+      form.requestSubmit();
     }
   });
-
-  return wrapper;
-}
-
-/* thinking block - hidden by default, shows time on right */
-function createThinkingBlock(title = 'Thinking') {
-  const wrapper = document.createElement('div');
-  wrapper.className = 'thinking-block';
-  wrapper.style.display = 'none';
-
-  const safeTitle = (() => {
-    const div = document.createElement('div');
-    div.textContent = title;
-    return div.innerHTML;
-  })();
-
-  wrapper.innerHTML = `
-    <button class="thinking-header" type="button" aria-expanded="false">
-      <div class="thinking-left">
-        <svg class="thinking-icon spinning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"/>
-          <polyline points="12 6 12 12 16 14"/>
-        </svg>
-        <span class="thinking-title">${safeTitle}</span>
-      </div>
-      <div class="thinking-right">
-        <span class="thinking-time"></span>
-        <svg class="thinking-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="6 9 12 15 18 9"/>
-        </svg>
-      </div>
-    </button>
-    <div class="thinking-body-wrap">
-      <div class="thinking-body"></div>
-    </div>
-  `;
-
-  const header = wrapper.querySelector('.thinking-header');
-  const bodyWrap = wrapper.querySelector('.thinking-body-wrap');
-  const bodyEl = wrapper.querySelector('.thinking-body');
-  const chevron = wrapper.querySelector('.thinking-chevron');
-  const timeEl = wrapper.querySelector('.thinking-time');
-  const startedAt = Date.now();
-  let isExpanded = false;
-  let timerInterval = null;
-
-  function updateTimer() {
-    const elapsed = (Date.now() - startedAt) / 1000;
-    timeEl.textContent = elapsed.toFixed(2) + 's';
-  }
-
-  function show() {
-    wrapper.style.display = 'block';
-    wrapper.style.opacity = '0';
-    wrapper.style.transform = 'translateY(-6px)';
-    requestAnimationFrame(() => {
-      wrapper.style.transition = 'opacity 0.3s ease, transform 0.3s ease';
-      wrapper.style.opacity = '1';
-      wrapper.style.transform = 'translateY(0)';
-    });
-    updateTimer();
-    if (timerInterval) clearInterval(timerInterval);
-    timerInterval = setInterval(updateTimer, 100);
-  }
-
-  function toggle() {
-    isExpanded = !isExpanded;
-    wrapper.classList.toggle('expanded', isExpanded);
-    header.setAttribute('aria-expanded', String(isExpanded));
-    
-    if (isExpanded) {
-      bodyWrap.style.maxHeight = bodyEl.scrollHeight + 20 + 'px';
-    } else {
-      bodyWrap.style.maxHeight = '0';
-    }
-  }
-
-  header.addEventListener('click', toggle);
-
-  header.addEventListener('mouseenter', () => {
-    if (!wrapper.classList.contains('done')) {
-      timeEl.style.display = 'none';
-      chevron.style.display = 'block';
-    }
-  });
-
-  header.addEventListener('mouseleave', () => {
-    if (!wrapper.classList.contains('done')) {
-      timeEl.style.display = 'block';
-      chevron.style.display = 'none';
-    }
-  });
-
-  function finish() {
-    if (timerInterval) {
-      clearInterval(timerInterval);
-      timerInterval = null;
-    }
-    wrapper.classList.add('done');
-    
-    const icon = wrapper.querySelector('.thinking-icon');
-    icon.classList.remove('spinning');
-    icon.innerHTML = `
-      <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>
-      <path d="M8 12l3 3 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    `;
-    
-    const elapsed = (Date.now() - startedAt) / 1000;
-    const displayTime = elapsed < 0.01 ? '<0.01s' : elapsed.toFixed(2) + 's';
-    timeEl.textContent = displayTime;
-    
-    timeEl.style.display = 'block';
-    chevron.style.display = 'none';
-    
-    header.addEventListener('mouseenter', () => {
-      timeEl.style.display = 'none';
-      chevron.style.display = 'block';
-    });
-    header.addEventListener('mouseleave', () => {
-      timeEl.style.display = 'block';
-      chevron.style.display = 'none';
-    });
-  }
-
-  return {
-    el: wrapper,
-    show,
-    appendText(chunk) {
-      bodyEl.textContent += chunk;
-      if (wrapper.classList.contains('expanded')) {
-        bodyWrap.style.maxHeight = bodyEl.scrollHeight + 20 + 'px';
-      }
-    },
-    finish,
-    getStartedAt() { return startedAt; }
-  };
-}
-
-function renderMessageContent(container, text, isUser) {
-  container.innerHTML = '';
-
-  if (isUser) {
-    container.innerHTML = text.replace(/\n/g, '<br>');
-    return;
-  }
-
-  const segments = extractCodeBlocks(text);
-
-  if (segments.length === 1 && segments[0].type === 'text') {
-    container.innerHTML = parseMarkdown(text);
-    return;
-  }
-
-  for (const seg of segments) {
-    if (seg.type === 'text') {
-      if (seg.content.trim() === '') continue;
-      const span = document.createElement('div');
-      span.innerHTML = parseMarkdown(seg.content);
-      container.appendChild(span);
-    } else {
-      container.appendChild(createCodeBlock(seg.lang, seg.fileName, seg.code));
-    }
-  }
-}
-
-function addMessage(text, isUser) {
-  allMessages.push({ text, isUser });
-
-  const msg = document.createElement('div');
-  msg.className = 'chat-message';
-  msg.style.cssText = `
-    padding: 12px 16px;
-    border-radius: 14px;
-    max-width: 85%;
-    word-wrap: break-word;
-    font-size: 14px;
-    line-height: 1.6;
-    align-self: ${isUser ? 'flex-end' : 'flex-start'};
-    background-color: ${isUser ? 'var(--text-primary)' : 'var(--btn-bg)'};
-    color: ${isUser ? 'var(--bg-main)' : 'var(--text-primary)'};
-    border: 1px solid var(--border-color);
-    opacity: 0;
-    transform: translateY(20px);
-  `;
-
-  if (!isUser && hasCodeBlock(text)) {
-    msg.style.maxWidth = '100%';
-  }
-
-  renderMessageContent(msg, text, isUser);
-  messagesContainer.appendChild(msg);
-
-  requestAnimationFrame(() => {
-    msg.style.transition = 'opacity 0.35s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)';
-    msg.style.opacity = '1';
-    msg.style.transform = 'translateY(0)';
-  });
-
-  scrollArea.scrollTop = scrollArea.scrollHeight;
-  saveToStorage();
-  return msg;
-}
-
-/* show typing indicator - "..." gray text */
-let typingIndicator = null;
-
-function showTypingIndicator() {
-  if (typingIndicator) {
-    typingIndicator.remove();
-    typingIndicator = null;
-  }
-
-  typingIndicator = document.createElement('div');
-  typingIndicator.className = 'typing-indicator';
-  typingIndicator.style.cssText = `
-    padding: 8px 16px;
-    border-radius: 14px;
-    align-self: flex-start;
-    color: var(--text-muted);
-    font-size: 16px;
-    letter-spacing: 3px;
-    opacity: 0;
-    transform: translateY(10px);
-    transition: opacity 0.3s ease, transform 0.3s ease;
-  `;
-  typingIndicator.textContent = '...';
-  messagesContainer.appendChild(typingIndicator);
-
-  requestAnimationFrame(() => {
-    typingIndicator.style.opacity = '1';
-    typingIndicator.style.transform = 'translateY(0)';
-  });
-
-  scrollArea.scrollTop = scrollArea.scrollHeight;
-
-  /* show slow response hint after 15 seconds */
-  let slowHintTimeout = setTimeout(() => {
-    if (typingIndicator && typingIndicator.parentNode) {
-      const hint = document.createElement('div');
-      hint.style.cssText = `
-        font-size: 12px;
-        color: var(--text-muted);
-        opacity: 0.6;
-        padding: 4px 16px;
-        margin-top: -4px;
-        align-self: flex-start;
-      `;
-      hint.textContent = 'Ответ занимает больше обычного, но я усердно работаю! Попробуйте перезагрузить страницу, если ответ через чур долгий.';
-      typingIndicator.after(hint);
-      typingIndicator._hint = hint;
-    }
-  }, 15000);
-
-  typingIndicator._slowHintTimeout = slowHintTimeout;
-}
-
-function hideTypingIndicator() {
-  if (typingIndicator) {
-    if (typingIndicator._slowHintTimeout) {
-      clearTimeout(typingIndicator._slowHintTimeout);
-    }
-    if (typingIndicator._hint) {
-      typingIndicator._hint.remove();
-    }
-    typingIndicator.remove();
-    typingIndicator = null;
-  }
-}
-
-function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-async function transitionToChat() {
-  if (chatStarted) return;
-  chatStarted = true;
-  saveToStorage();
-
-  title.style.transition = 'opacity 0.3s ease, transform 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94)';
-  title.style.opacity = '0';
-  title.style.transform = 'translateY(-20px)';
-
-  await sleep(200);
-
-  subtitle.style.transition = 'opacity 0.3s ease, transform 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94)';
-  subtitle.style.opacity = '0';
-  subtitle.style.transform = 'translateY(-20px)';
-
-  await sleep(200);
-
-  scrollArea.style.display = 'block';
-  centerContent.style.justifyContent = 'flex-start';
-  centerContent.style.paddingTop = '20px';
-  centerContent.style.paddingBottom = '0';
-
-  title.style.display = 'none';
-  subtitle.style.display = 'none';
-}
-
-function resetToWelcome() {
-  chatStarted = false;
-  messageHistory = [];
-  allMessages = [];
-  messagesContainer.innerHTML = '';
-  scrollArea.style.display = 'none';
-  scrollArea.scrollTop = 0;
-  saveToStorage();
-
-  title.style.display = '';
-  subtitle.style.display = '';
-  title.style.opacity = '1';
-  title.style.transform = 'translateY(0)';
-  subtitle.style.opacity = '1';
-  subtitle.style.transform = 'translateY(0)';
-  title.style.transition = '';
-  subtitle.style.transition = '';
-
-  centerContent.style.justifyContent = 'center';
-  centerContent.style.paddingTop = '';
-  centerContent.style.paddingBottom = '';
-}
-
-function restoreAllMessages() {
-  messagesContainer.innerHTML = '';
-  for (const msg of allMessages) {
-    const el = document.createElement('div');
-    el.className = 'chat-message';
-    el.style.cssText = `
-      padding: 12px 16px;
-      border-radius: 14px;
-      max-width: 85%;
-      word-wrap: break-word;
-      font-size: 14px;
-      line-height: 1.6;
-      align-self: ${msg.isUser ? 'flex-end' : 'flex-start'};
-      background-color: ${msg.isUser ? 'var(--text-primary)' : 'var(--btn-bg)'};
-      color: ${msg.isUser ? 'var(--bg-main)' : 'var(--text-primary)'};
-      border: 1px solid var(--border-color);
-      opacity: 0;
-      transform: translateY(20px);
-    `;
-
-    if (!msg.isUser && hasCodeBlock(msg.text)) {
-      el.style.maxWidth = '100%';
-    }
-
-    renderMessageContent(el, msg.text, msg.isUser);
-    messagesContainer.appendChild(el);
-
-    requestAnimationFrame(() => {
-      el.style.transition = 'opacity 0.35s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)';
-      el.style.opacity = '1';
-      el.style.transform = 'translateY(0)';
-    });
-  }
-  scrollArea.scrollTop = scrollArea.scrollHeight;
-}
-
-/* stream response - no error messages, just typing indicator */
-async function streamResponse() {
-  let fullText = '';
-  let reasoningText = '';
-  let thinkingBlock = null;
-  let hasContentStarted = false;
-
-  showTypingIndicator();
-
-  try {
-    const response = await fetch(ASK_AI_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: messageHistory }),
-    });
-
-    if (!response.ok) {
-      console.warn('Response error, retrying...');
-      
-      const retryResponse = await fetch(ASK_AI_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: messageHistory }),
-      });
-      
-      if (!retryResponse.ok) {
-        /* hide typing, show nothing */
-        hideTypingIndicator();
-        return fullText;
-      }
-      
-      /* use retry response - only now hide typing */
-      hideTypingIndicator();
-      
-      const reader = retryResponse.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      const streamingMsg = document.createElement('div');
-      streamingMsg.className = 'chat-message';
-      streamingMsg.id = 'streaming-message';
-      streamingMsg.style.cssText = `
-        padding: 12px 16px;
-        border-radius: 14px;
-        max-width: 85%;
-        word-wrap: break-word;
-        font-size: 14px;
-        line-height: 1.6;
-        align-self: flex-start;
-        background-color: var(--btn-bg);
-        color: var(--text-primary);
-        border: 1px solid var(--border-color);
-        opacity: 0;
-        transform: translateY(20px);
-      `;
-      messagesContainer.appendChild(streamingMsg);
-
-      requestAnimationFrame(() => {
-        streamingMsg.style.transition = 'opacity 0.35s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)';
-        streamingMsg.style.opacity = '1';
-        streamingMsg.style.transform = 'translateY(0)';
-      });
-
-      const contentEl = document.createElement('div');
-      streamingMsg.appendChild(contentEl);
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const data = line.slice(6);
-            if (data === '[DONE]') continue;
-
-            try {
-              const parsed = JSON.parse(data);
-              const delta = parsed.choices?.[0]?.delta || {};
-
-              const reasoningChunk = delta.reasoning || delta.reasoning_content;
-              if (reasoningChunk) {
-                if (!thinkingBlock) {
-                  thinkingBlock = createThinkingBlock('Thinking');
-                  streamingMsg.insertBefore(thinkingBlock.el, contentEl);
-                  thinkingBlock.show();
-                }
-                reasoningText += reasoningChunk;
-                thinkingBlock.appendText(reasoningChunk);
-                scrollArea.scrollTop = scrollArea.scrollHeight;
-              }
-
-              const content = delta.content;
-              if (content) {
-                if (!hasContentStarted) {
-                  hasContentStarted = true;
-                }
-                if (thinkingBlock && !thinkingBlock.el.classList.contains('done')) {
-                  thinkingBlock.finish();
-                }
-
-                fullText += content;
-                if (hasCodeBlock(fullText)) {
-                  streamingMsg.style.maxWidth = '100%';
-                }
-                renderMessageContent(contentEl, fullText, false);
-                scrollArea.scrollTop = scrollArea.scrollHeight;
-              }
-            } catch {
-              /* skip invalid json */
-            }
-          }
-        }
-      }
-
-      if (thinkingBlock && !thinkingBlock.el.classList.contains('done')) {
-        thinkingBlock.finish();
-      }
-
-      streamingMsg.removeAttribute('id');
-
-      if (fullText) {
-        messageHistory.push({ role: 'assistant', content: fullText });
-        if (messageHistory.length > MAX_HISTORY) {
-          messageHistory = messageHistory.slice(-MAX_HISTORY);
-        }
-        allMessages.push({ text: fullText, isUser: false });
-        saveToStorage();
-      }
-
-      /* final cleanup */
-      hideTypingIndicator();
-      return fullText;
-    }
-
-    /* successful response - only now hide typing */
-    hideTypingIndicator();
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    const streamingMsg = document.createElement('div');
-    streamingMsg.className = 'chat-message';
-    streamingMsg.id = 'streaming-message';
-    streamingMsg.style.cssText = `
-      padding: 12px 16px;
-      border-radius: 14px;
-      max-width: 85%;
-      word-wrap: break-word;
-      font-size: 14px;
-      line-height: 1.6;
-      align-self: flex-start;
-      background-color: var(--btn-bg);
-      color: var(--text-primary);
-      border: 1px solid var(--border-color);
-      opacity: 0;
-      transform: translateY(20px);
-    `;
-    messagesContainer.appendChild(streamingMsg);
-
-    requestAnimationFrame(() => {
-      streamingMsg.style.transition = 'opacity 0.35s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)';
-      streamingMsg.style.opacity = '1';
-      streamingMsg.style.transform = 'translateY(0)';
-    });
-
-    const contentEl = document.createElement('div');
-    streamingMsg.appendChild(contentEl);
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) {
-        if (line.startsWith('data: ')) {
-          const data = line.slice(6);
-          if (data === '[DONE]') continue;
-
-          try {
-            const parsed = JSON.parse(data);
-            const delta = parsed.choices?.[0]?.delta || {};
-
-            const reasoningChunk = delta.reasoning || delta.reasoning_content;
-            if (reasoningChunk) {
-              if (!thinkingBlock) {
-                thinkingBlock = createThinkingBlock('Thinking');
-                streamingMsg.insertBefore(thinkingBlock.el, contentEl);
-                thinkingBlock.show();
-              }
-              reasoningText += reasoningChunk;
-              thinkingBlock.appendText(reasoningChunk);
-              scrollArea.scrollTop = scrollArea.scrollHeight;
-            }
-
-            const content = delta.content;
-            if (content) {
-              if (!hasContentStarted) {
-                hasContentStarted = true;
-              }
-              if (thinkingBlock && !thinkingBlock.el.classList.contains('done')) {
-                thinkingBlock.finish();
-              }
-
-              fullText += content;
-              if (hasCodeBlock(fullText)) {
-                streamingMsg.style.maxWidth = '100%';
-              }
-              renderMessageContent(contentEl, fullText, false);
-              scrollArea.scrollTop = scrollArea.scrollHeight;
-            }
-          } catch {
-            /* skip invalid json */
-          }
-        }
-      }
-    }
-
-    if (thinkingBlock && !thinkingBlock.el.classList.contains('done')) {
-      thinkingBlock.finish();
-    }
-
-    streamingMsg.removeAttribute('id');
-
-    if (fullText) {
-      messageHistory.push({ role: 'assistant', content: fullText });
-      if (messageHistory.length > MAX_HISTORY) {
-        messageHistory = messageHistory.slice(-MAX_HISTORY);
-      }
-      allMessages.push({ text: fullText, isUser: false });
-      saveToStorage();
-    }
-  } catch (error) {
-    console.error('Stream error:', error);
-    /* silently fail - no error message shown to user */
-  }
-
-  /* final cleanup */
-  hideTypingIndicator();
-  return fullText;
-}
-
-function initChat() {
-  const wasStarted = loadFromStorage();
-  if (wasStarted && allMessages.length > 0) {
-    chatStarted = true;
-    scrollArea.style.display = 'block';
-    centerContent.style.justifyContent = 'flex-start';
-    centerContent.style.paddingTop = '20px';
-    centerContent.style.paddingBottom = '0';
-    title.style.display = 'none';
-    subtitle.style.display = 'none';
-    restoreAllMessages();
-  }
-
-  input.addEventListener('input', function () {
-    this.style.height = 'auto';
-    this.style.height = Math.min(this.scrollHeight, 200) + 'px';
-    sendBtn.classList.toggle('active', this.value.trim().length > 0);
-  });
-
-  form.addEventListener('submit', async function (e) {
+  form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const message = input.value.trim();
-
-    if (message === '') {
-      form.classList.add('shake');
-      setTimeout(() => form.classList.remove('shake'), 400);
+    const text = input.value.trim();
+    if (!text) {
+      if (run) stopRun();
+      else { form.classList.add('shake'); setTimeout(() => form.classList.remove('shake'), 380); }
       return;
     }
-
+    if (run && run.loading) {
+      // модель ещё скачивается: новое сообщение не должно отменять предыдущий вопрос — просим подождать, текст остаётся в поле
+      toast('Модель ещё загружается. Ваш вопрос уже в очереди, отправьте следующий, когда придёт ответ.', { name: 'info', ms: 3200 });
+      return;
+    }
     input.value = '';
-    input.style.height = 'auto';
-    sendBtn.classList.remove('active');
-    input.focus();
-
-    if (!chatStarted) {
-      await transitionToChat();
-    }
-
-    messageHistory.push({ role: 'user', content: message });
-    if (messageHistory.length > MAX_HISTORY) {
-      messageHistory = messageHistory.slice(-MAX_HISTORY);
-    }
-
-    addMessage(message, true);
-    await streamResponse();
+    autosize();
+    refreshSend();
+    if (navigator.vibrate) navigator.vibrate(8);
+    send(text);
+    if (!coarse) input.focus();
   });
 
-  input.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      form.dispatchEvent(new Event('submit'));
-    }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && run && !document.querySelector('.modal:not([hidden])')) stopRun();
+    if (e.key === '/' && document.activeElement === document.body) { e.preventDefault(); input.focus(); }
   });
 
-  let angle = 0, animationId;
-  const rotateGradient = () => {
-    angle = (angle + 0.5) % 360;
-    inputBox.style.setProperty('--gradient-angle', `${angle}deg`);
-    animationId = requestAnimationFrame(rotateGradient);
-  };
+  document.addEventListener('part-ai-ask', (e) => { if (e.detail && e.detail.text) send(e.detail.text); });
+  onModelState(drawWelcome);
+  drawWelcome();
+  store.onChange(() => { const c = store.active(); if (c && !isEmpty()) titleEl.textContent = c.title; });
 
-  input.addEventListener('focus', () => {
-    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    inputBox.style.setProperty('--glow-color', isDark ? 'rgba(255, 255, 255, 0.8)' : 'rgba(0, 0, 0, 0.5)');
-    inputBox.classList.add('glow-active');
-    rotateGradient();
-  });
-
-  input.addEventListener('blur', () => {
-    inputBox.classList.remove('glow-active');
-    cancelAnimationFrame(animationId);
-  });
-
-  window.addEventListener('beforeunload', () => {
-    if (animationId) cancelAnimationFrame(animationId);
-  });
-
-  const newChatBtn = document.getElementById('new-chat-btn');
-  if (newChatBtn) {
-    newChatBtn.addEventListener('click', () => {
-      resetToWelcome();
-    });
-  }
+  // открываем последний активный чат или пустой экран
+  const a = store.active();
+  showChat(a ? a.id : null);
 }
-
-export { initChat, resetToWelcome };

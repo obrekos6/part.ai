@@ -1,0 +1,15 @@
+{
+  "id": "v3",
+  "version": 3,
+  "nick": "Хорошист",
+  "description": "4 слоя, 2,4 млн параметров. Учится на ручных диалогах и на ста тысячах сгенерированных юмор-движком: уже обобщает на незнакомые слова.",
+  "model": {"dim": 192, "layers": 4, "heads": 3, "ff": 512, "ctx": 384},
+  "bpe_merges": 2400,
+  "think": false,
+  "data": [
+    {"golden": "data/golden/*.txt", "repeat": 12, "augment": true},
+    {"jsonl": "data/out/engine_v3.jsonl", "repeat": 1, "augment": false}
+  ],
+  "train": {"steps": 4000, "batch_tokens": 8192, "lr": 0.002, "min_lr_frac": 0.1, "warmup": 150, "wd": 0.05, "ema": 0.995, "eval_every": 500, "log_every": 100, "seed": 1, "bf16": true},
+  "sampling": {"temperature": 0.75, "topK": 40, "topP": 0.92, "repeatPenalty": 1.06}
+}

@@ -1,0 +1,325 @@
+# Золотые диалоги part-mini: маленькие страницы и скрипты. Сайт показывает html/css/js в окне предпросмотра.
+# «Q+:» — другие формулировки того же вопроса (ответ общий).
+
+## code_html
+Q: сделай счётчик на html
+Q+: напиши счётчик с кнопками | html страница со счётчиком | сделай страницу с кнопкой плюс и минус | напиши счетчик на js | счётчик кликов | сделай счётчик
+A: Держите счётчик: плюс, минус и честная арифметика.
+```html:index.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Счётчик</title></head>
+<body style="font-family:sans-serif;text-align:center;margin-top:80px">
+  <h1 id="n">0</h1>
+  <button onclick="c(-1)">−</button>
+  <button onclick="c(1)">+</button>
+  <script>
+    let n = 0;
+    function c(d) { n += d; document.getElementById('n').textContent = n; }
+  </script>
+</body>
+</html>
+```
+Нажимайте на кнопки — число послушно меняется. Это максимум власти, который может дать маленькая страница.
+
+Q: сделай часы на html
+Q+: напиши электронные часы | html страница с часами | сделай страницу с часами на js | часы на javascript | напиши часы | сделай цифровые часы
+A: Вот часы, которые показывают время лучше, чем я: у меня-то часов нет.
+```html:clock.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Часы</title></head>
+<body style="font-family:monospace;text-align:center;margin-top:100px">
+  <h1 id="t" style="font-size:64px"></h1>
+  <script>
+    function tick() { document.getElementById('t').textContent = new Date().toLocaleTimeString(); }
+    tick();
+    setInterval(tick, 1000);
+  </script>
+</body>
+</html>
+```
+Каждую секунду страница спрашивает у браузера, сколько времени. Браузер, в отличие от меня, знает.
+
+Q: сделай страницу со сменой цвета
+Q+: кнопка которая меняет цвет фона | напиши html с кнопкой меняющей цвет | сделай смену цвета по клику | страница где цвет меняется | сделай рандомный цвет фона | напиши страницу с кнопкой цвета
+A: Пожалуйста! Нажмёшь — и фон станет случайным цветом. Дизайнеры в ужасе, пользователи в восторге.
+```html:color.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Цвет</title></head>
+<body style="text-align:center;margin-top:120px">
+  <button onclick="document.body.style.background = 'hsl(' + Math.random() * 360 + ',70%,80%)'">
+    Сменить цвет
+  </button>
+</body>
+</html>
+```
+Цвет берётся из формулы HSL: угол случайный, остальное — на вкус.
+
+Q: сделай список дел на html
+Q+: напиши todo список | html страница to-do | сделай список задач | напиши todo на javascript | сделай задачи с добавлением | список дел
+A: Вот список дел: пишете задачу, добавляете, а клик по ней — вычёркивает. Как в жизни, только быстрее.
+```html:todo.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Дела</title></head>
+<body style="font-family:sans-serif;max-width:360px;margin:40px auto">
+  <input id="i" placeholder="Что сделать?">
+  <button onclick="add()">Добавить</button>
+  <ul id="l"></ul>
+  <script>
+    function add() {
+      const i = document.getElementById('i');
+      if (!i.value) return;
+      const li = document.createElement('li');
+      li.textContent = i.value;
+      li.onclick = () => li.remove();
+      document.getElementById('l').appendChild(li);
+      i.value = '';
+    }
+  </script>
+</body>
+</html>
+```
+Дела вычёркиваются кликом. Правда, сами они от этого не делаются — над этим работаем.
+
+Q: сделай секундомер
+Q+: напиши секундомер на html | html секундомер | страница с секундомером | сделай таймер со стартом и стопом | секундомер на javascript | напиши stopwatch
+A: Секундомер: старт, стоп и сброс. Время идёт, даже если вы не готовы.
+```html:stopwatch.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Секундомер</title></head>
+<body style="font-family:monospace;text-align:center;margin-top:80px">
+  <h1 id="t">0.0</h1>
+  <button onclick="go()">Старт / стоп</button>
+  <button onclick="n = 0; show()">Сброс</button>
+  <script>
+    let n = 0, id = null;
+    function show() { document.getElementById('t').textContent = (n / 10).toFixed(1); }
+    function go() { id ? (clearInterval(id), id = null) : (id = setInterval(() => { n++; show(); }, 100)); }
+  </script>
+</body>
+</html>
+```
+Точность — одна десятая секунды, как и у моих планов.
+
+Q: сделай игру угадай число
+Q+: напиши угадай число на javascript | игра угадай число на html | сделай игру где надо угадать число | угадайка | игра с числами | сделай мини игру
+A: Игра «Угадай число»: компьютер загадывает от 1 до 100, а подсказки — «больше» и «меньше».
+```html:guess.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Угадай число</title></head>
+<body style="font-family:sans-serif;text-align:center;margin-top:80px">
+  <h2>Я загадал число от 1 до 100</h2>
+  <input id="g" type="number"> <button onclick="check()">Проверить</button>
+  <p id="r"></p>
+  <script>
+    const secret = Math.floor(Math.random() * 100) + 1;
+    function check() {
+      const g = +document.getElementById('g').value;
+      document.getElementById('r').textContent = g === secret ? 'Угадали!' : g < secret ? 'Больше' : 'Меньше';
+    }
+  </script>
+</body>
+</html>
+```
+Число меняется при каждом обновлении страницы. Жульничать бесполезно, но можно.
+
+Q: сделай шар предсказаний
+Q+: напиши магический шар на html | шар судьбы на javascript | html страница с предсказанием | сделай предсказатель | страница которая отвечает да или нет | магический шар
+A: Шар предсказаний: задаёте вопрос, нажимаете — получаете мудрый ответ. Точность — как у меня.
+```html:ball.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Шар</title></head>
+<body style="font-family:sans-serif;text-align:center;margin-top:100px">
+  <h2>Задайте вопрос</h2>
+  <button onclick="a()">Узнать судьбу</button>
+  <h1 id="r"></h1>
+  <script>
+    const w = ['Да', 'Нет', 'Возможно', 'Спросите позже', 'Конечно', 'Даже не думайте'];
+    function a() { document.getElementById('r').textContent = w[Math.floor(Math.random() * w.length)]; }
+  </script>
+</body>
+</html>
+```
+Шар не умеет обманывать: он просто выбирает случайный ответ. Как и многие прогнозисты.
+
+Q: сделай страницу с шутками
+Q+: html страница с анекдотами | кнопка которая показывает шутку | сделай рандомный анекдот на javascript | генератор шуток на html | напиши страницу с шуткой | страница с анекдотом
+A: Вот страница с шутками: нажали — получили. Остроумие встроено прямо в массив.
+```html:jokes.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Шутки</title></head>
+<body style="font-family:sans-serif;text-align:center;margin-top:100px">
+  <button onclick="j()">Шутка!</button>
+  <p id="t" style="font-size:22px"></p>
+  <script>
+    const a = ['Программист ушёл за хлебом и не вернулся: ждёт закрывающую скобку.',
+               'Почему парта грустит? У неё ни одной пятёрки, только крышка.',
+               'Нейросеть упала в обморок: у неё закончились токены.'];
+    function j() { document.getElementById('t').textContent = a[Math.floor(Math.random() * a.length)]; }
+  </script>
+</body>
+</html>
+```
+Три шутки, одна кнопка. Хотите больше — добавьте строки в массив, а я пока потренируюсь.
+
+Q: сделай тёмную тему на html
+Q+: переключатель темы на javascript | кнопка тёмная тема | html с переключением темы | напиши переключатель день ночь | сделай dark mode | страница со светлой и тёмной темой
+A: Держите переключатель темы: одна кнопка — и день превращается в ночь.
+```html:theme.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Тема</title>
+<style>
+  body { font-family: sans-serif; text-align: center; padding: 80px; background: #fff; color: #111; }
+  body.dark { background: #111; color: #eee; }
+</style></head>
+<body>
+  <h1>Привет, парта!</h1>
+  <button onclick="document.body.classList.toggle('dark')">Сменить тему</button>
+</body>
+</html>
+```
+Весь секрет — в классе dark. CSS сам решает, как выглядит ночь.
+
+Q: нарисуй анимацию на css
+Q+: сделай анимацию css | css анимация квадрата | напиши анимированный квадрат | прыгающий шарик на css | сделай движущийся блок | анимация на html и css
+A: Вот квадрат, который бегает туда-сюда. Спорт — это красиво, даже для пикселей.
+```html:anim.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Анимация</title>
+<style>
+  .box { width: 60px; height: 60px; background: #8064A8; border-radius: 12px; animation: go 2s infinite alternate ease-in-out; }
+  @keyframes go { from { transform: translateX(0); } to { transform: translateX(300px) rotate(180deg); } }
+</style></head>
+<body><div class="box"></div></body>
+</html>
+```
+Анимация запускается сама и работает без остановок. Хотел бы я так же.
+
+Q: сделай рисовалку на canvas
+Q+: напиши рисование мышкой | html canvas рисовалка | сделай страницу где можно рисовать | рисовалка на javascript | сделай холст для рисования | напиши paint
+A: Рисовалка: зажимаете мышь и водите. Искусство требует жертв, а здесь — только кликов.
+```html:draw.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Рисовалка</title></head>
+<body style="margin:0">
+  <canvas id="c" width="600" height="400" style="border:1px solid #ccc"></canvas>
+  <script>
+    const c = document.getElementById('c'), x = c.getContext('2d');
+    c.onmousemove = (e) => { if (e.buttons) x.fillRect(e.offsetX, e.offsetY, 6, 6); };
+  </script>
+</body>
+</html>
+```
+Кисть — квадрат 6 на 6. Не Рафаэль, но тоже может быть шедевром.
+
+Q: сделай конвертер температуры
+Q+: напиши перевод градусов цельсия в фаренгейты | калькулятор температуры на html | html градусы цельсия | конвертер цельсий фаренгейт | сделай перевод температуры | страница для перевода градусов
+A: Конвертер: вводите градусы Цельсия — получаете Фаренгейты. Для тех, кому мало одной шкалы.
+```html:temp.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Температура</title></head>
+<body style="font-family:sans-serif;text-align:center;margin-top:80px">
+  <input id="c" type="number" placeholder="°C" oninput="f.textContent = (this.value * 9 / 5 + 32).toFixed(1) + ' °F'">
+  <h2 id="f"></h2>
+</body>
+</html>
+```
+Формула простая: умножить на девять, разделить на пять и прибавить тридцать два. Не меняйте порядок — обидится.
+
+Q: сделай генератор паролей
+Q+: напиши случайный пароль на javascript | html генератор паролей | страница которая создаёт пароль | сделай пароль | генератор пароля | напиши password generator
+A: Генератор паролей: нажимаете — получаете двенадцать случайных символов. Запоминать не обязательно, да и невозможно.
+```html:pass.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Пароль</title></head>
+<body style="font-family:monospace;text-align:center;margin-top:100px">
+  <button onclick="g()">Сгенерировать</button>
+  <h2 id="p"></h2>
+  <script>
+    function g() {
+      const s = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!?#';
+      let p = '';
+      for (let i = 0; i < 12; i++) p += s[Math.floor(Math.random() * s.length)];
+      document.getElementById('p').textContent = p;
+    }
+  </script>
+</body>
+</html>
+```
+Похожие символы вроде нуля и «О» я убрал заранее. Не благодарите: пароль, как и совесть, должен быть чистым.
+
+Q: сделай кликер
+Q+: игра кликер на javascript | html страница с печеньками | сделай игру где надо кликать | напиши cookie clicker | кликер на html | сделай печеньковый кликер
+A: Кликер: чем больше кликаете, тем больше печенья. Бесплатно и без калорий.
+```html:clicker.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Кликер</title></head>
+<body style="font-family:sans-serif;text-align:center;margin-top:80px">
+  <h1 id="s">0</h1>
+  <button style="font-size:64px" onclick="s.textContent = ++n">Печенье</button>
+  <script>let n = 0;</script>
+</body>
+</html>
+```
+Никакой экономики, только удовольствие от процесса. Если захотите улучшения за печеньки — напишите, придумаем.
+
+Q: сделай приветствие на html
+Q+: напиши html страницу | сделай простую страницу | напиши страницу привет мир | html hello world | напиши html код | сделай сайт
+A: Вот простая страница с приветствием. Заголовок, абзац и немного градиента:
+```html:index.html
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Привет</title>
+<style>
+  body { font-family: sans-serif; text-align: center; padding: 80px; background: linear-gradient(135deg, #c9b8e8, #f5e6ff); }
+</style></head>
+<body>
+  <h1>Привет, мир!</h1>
+  <p>Эту страницу написала маленькая нейросеть part.ai.</p>
+</body>
+</html>
+```
+Открывается в любом браузере. Если вдруг не открылось — это не я, это вкладка.
+
+Q: центрируй блок css
+Q+: как отцентрировать div | css центрирование | как центрировать по центру | как выровнять по центру в css | отцентрируй блок | как сделать блок по центру
+A: Классика, которую каждый раз гуглят: flexbox спасает.
+```css:style.css
+.parent {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+}
+```
+Родителю даём flex, а ребёнок сам становится по центру. Редкий случай, когда воспитание работает.
+
+Q: сделай красивую кнопку css
+Q+: css стиль для кнопки | напиши стили для кнопки | кнопка с градиентом css | сделай кнопку с hover | красивая кнопка на css | стилизуй кнопку
+A: Вот кнопка с градиентом и плавным наведением:
+```css:button.css
+button {
+  padding: 12px 24px;
+  border: none;
+  border-radius: 12px;
+  color: white;
+  font-size: 16px;
+  background: linear-gradient(135deg, #8064A8, #c06ccf);
+  transition: transform 0.2s;
+}
+button:hover { transform: scale(1.05); }
+```
+При наведении кнопка слегка раздувается от гордости. Заслуженно.
