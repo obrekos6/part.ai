@@ -50,3 +50,30 @@ test('длинный код в старых ответах сжимается, �
   assert.ok(out[3].content.includes('[код опущен'), 'старый код сжат');
   assert.ok(out[5].content.length > 2000, 'последний ответ — целиком');
 });
+
+test('последний код остаётся целиком, даже если после него был другой разговор', () => {
+  const code = '```js\n' + 'let a = 1;\n'.repeat(60) + '```';
+  const msgs = [
+    { role: 'user', content: 'змейка' }, { role: 'assistant', content: code },
+    { role: 'user', content: 'сколько тебе лет' }, { role: 'assistant', content: 'Возраста нет.' },
+    { role: 'user', content: 'перепиши змейку' },
+  ];
+  const out = _fitForTest(msgs, 5200);
+  assert.ok(out[1].content.includes('let a = 1;'), 'код не заменён пометкой');
+});
+
+test('если код просили, а модель его не дала, запрашивается продолжение', async () => {
+  let calls = 0;
+  _setEngineForTest({
+    chat: { completions: { create: async () => {
+      calls += 1;
+      const parts = calls === 1 ? ['Давайте перепишем.'] : ['```js\nlet x;\n```'];
+      return (async function* () { for (const p of parts) yield { choices: [{ delta: { content: p } }] }; })();
+    } } },
+    interruptGenerate() {},
+  });
+  const ev = [];
+  await generateQwen([{ role: 'user', content: 'перепиши змейку' }], {}, (e) => ev.push(e));
+  assert.equal(calls, 2);
+  assert.ok(ev.map((e) => e.text).join('').includes('```js'));
+});
