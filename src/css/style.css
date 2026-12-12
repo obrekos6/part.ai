@@ -29,6 +29,7 @@
   --shadow: 0 1px 2px rgba(20, 20, 40, 0.05), 0 8px 24px -8px rgba(20, 20, 40, 0.1);
   --shadow-pop: 0 12px 40px -8px rgba(20, 20, 40, 0.22), 0 2px 8px rgba(20, 20, 40, 0.08);
   --tk-k: #8250df; --tk-s: #0a7d4a; --tk-c: #8a8a96; --tk-n: #b25c00; --tk-f: #0b66c3; --tk-t: #b5334f; --tk-a: #946000;
+  --au1: rgba(124, 92, 235, 0.55); --au2: rgba(72, 132, 255, 0.5); --au3: rgba(150, 110, 255, 0.4);
   --x: 50%; --y: 50%; --r: 0px;
 }
 [data-theme='dark'] {
@@ -54,6 +55,7 @@
   --code-head: #212124;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
   --shadow-pop: 0 12px 40px -8px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --au1: rgba(112, 78, 235, 0.85); --au2: rgba(40, 110, 255, 0.8); --au3: rgba(130, 90, 255, 0.6);
   --tk-k: #c4a5ff; --tk-s: #7fd4a0; --tk-c: #7d7d88; --tk-n: #f0b072; --tk-f: #7cb7ff; --tk-t: #ff8fa6; --tk-a: #e7c36a;
 }
 
@@ -327,3 +329,22 @@ body.safari-fallback, body.safari-fallback .sidebar, body.safari-fallback .main,
 @media (min-width: 900px) {
   html[data-sb='open'] #toggle-btn { display: none; }
 }
+
+/* ───────── живой градиент снизу ───────── */
+.stage { isolation: isolate; }
+.aurora {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 68%; z-index: -1; pointer-events: none; overflow: hidden;
+  opacity: 0.4; transition: opacity 1.2s ease;
+  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 30%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 0%, #000 30%, transparent 100%);
+}
+.stage.is-empty .aurora { opacity: 1; }
+body.busy .aurora { opacity: 0.9; }
+.aurora i { position: absolute; border-radius: 50%; will-change: transform; }
+.aurora i:nth-child(1) { left: -22%; bottom: -46%; width: 78%; height: 100%; background: radial-gradient(closest-side, var(--au1), transparent); animation: auroraA 17s ease-in-out infinite alternate; }
+.aurora i:nth-child(2) { right: -24%; bottom: -50%; width: 84%; height: 104%; background: radial-gradient(closest-side, var(--au2), transparent); animation: auroraB 21s ease-in-out infinite alternate; }
+.aurora i:nth-child(3) { left: 22%; bottom: -62%; width: 56%; height: 90%; background: radial-gradient(closest-side, var(--au3), transparent); animation: auroraC 13s ease-in-out infinite alternate; }
+@keyframes auroraA { from { transform: translate3d(-6%, 4%, 0) scale(1); } to { transform: translate3d(30%, -10%, 0) scale(1.18); } }
+@keyframes auroraB { from { transform: translate3d(8%, 2%, 0) scale(1.1); } to { transform: translate3d(-34%, -12%, 0) scale(0.92); } }
+@keyframes auroraC { from { transform: translate3d(-24%, 0, 0) scale(0.9); } to { transform: translate3d(26%, -16%, 0) scale(1.15); } }
+.scroll, .composer-wrap { position: relative; z-index: 1; }

@@ -190,6 +190,7 @@ async function cloudStream(history, onThink, onText, signal) {
 
 /* ───────────────────────────── генерация ответа ───────────────────────────── */
 function setBusy(on) {
+  document.body.classList.toggle('busy', on);
   refreshSend(on);
 }
 
