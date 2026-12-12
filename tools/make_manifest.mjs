@@ -44,5 +44,10 @@ for (const f of fs.readdirSync(dir).filter((x) => /^part-.*\.pmb$/.test(x)).sort
 models.sort((a, b) => a.version - b.version);
 const best = models.filter((m) => m.version > 0).at(-1);
 const def = wantDefault && models.some((m) => m.id === wantDefault) ? wantDefault : best ? best.id : null;
+// в меню показываем одну «витринную» модель (лучшую из своих), остальные версии — в разделе «Ранние версии»
+for (const m of models) {
+  m.label = m.id === def ? 'Nano' : m.nick;
+  if (m.id !== def) m.hidden = true;
+}
 fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify({ format: 'part-mini-manifest/1', default: def, models }, null, 2) + '\n');
 console.log(`models.json: ${models.map((m) => `${m.id} ${m.nick} ${(m.bytes / 1048576).toFixed(2)} МБ`).join(' | ')}; по умолчанию ${def}`);

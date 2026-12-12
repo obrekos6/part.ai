@@ -2,6 +2,9 @@
 // «Облако» — прежняя большая модель через интернет. Здесь же — загрузка весов и настройки.
 
 import { LocalModelClient } from './llm/client.js';
+import { storage } from './storage.js';
+import { icon } from './icons.js';
+import { esc, ruPlural, fmtBytes } from './ui-kit.js';
 import '../css/model-ui.css';
 
 const BASE = import.meta.env.BASE_URL || '/';
@@ -31,22 +34,27 @@ const progressSubs = new Set();
 let loadChain = Promise.resolve();
 let loadingId = null;
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ruPlural = (n, one, few, many) => { const a = n % 100, b = n % 10; return a >= 11 && a <= 14 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many; };
-const fmtBytes = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} КБ` : `${(n / 1048576).toFixed(1).replace('.', ',')} МБ`);
+const stateSubs = new Set();
+/** Подписка на изменения состояния модели (выбор, загрузка, готовность). */
+export const onModelState = (fn) => { stateSubs.add(fn); return () => stateSubs.delete(fn); };
+const emitState = () => stateSubs.forEach((f) => f(st));
+export const modelState = () => st;
+export const labelOf = (m) => (m ? m.label || m.nick : 'Облако');
 
 function loadSettings() {
   try {
-    const s = JSON.parse(localStorage.getItem(LS_SET) || 'null');
+    const s = storage.getJSON(LS_SET, null);
     if (s && typeof s === 'object') {
       if (typeof s.creativity === 'number') st.settings.creativity = Math.min(100, Math.max(0, s.creativity));
       if (typeof s.showThink === 'boolean') st.settings.showThink = s.showThink;
     }
   } catch { /* повреждённые настройки не страшны */ }
 }
-const saveSettings = () => { try { localStorage.setItem(LS_SET, JSON.stringify(st.settings)); } catch { /* ok */ } };
+const saveSettings = () => storage.setJSON(LS_SET, st.settings);
 
 export const models = () => (st.manifest ? st.manifest.models : []);
+export const visibleModels = () => models().filter((m) => !m.hidden);
+export const setSettings = (patch) => { Object.assign(st.settings, patch); saveSettings(); emitState(); };
 export const currentEntry = () => models().find((m) => m.id === st.selected) || null;
 export const isLocalSelected = () => !!currentEntry();
 export const getSettings = () => st.settings;
@@ -141,7 +149,7 @@ export function fallbackToCloud() {
 /* ---------------------------------------------------------------- выбор */
 function select(id, { silent = false } = {}) {
   st.selected = id;
-  try { localStorage.setItem(LS_SEL, id); } catch { /* ok */ }
+  storage.set(LS_SEL, id);
   st.error = null;
   if (id === 'cloud') {
     st.status = 'idle';
@@ -180,7 +188,7 @@ function dotClass() {
 
 function renderPill() {
   const e = currentEntry();
-  const name = st.booting ? 'Модель' : e ? e.nick : 'Облако';
+  const name = st.booting ? 'Модель' : labelOf(e);
   const sub = st.booting ? '…' : e ? e.paramsText : 'интернет';
   let extra = '';
   if (e && st.status === 'loading') extra = ` · ${Math.round(st.progress * 100)}%`;
@@ -188,9 +196,9 @@ function renderPill() {
     `<span class="model-dot ${dotClass()}"></span>` +
     `<span class="model-name">${esc(name)}</span>` +
     `<span class="model-sub">${esc(sub)}${extra}</span>` +
-    `<svg class="model-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>` +
+    icon('chevron', 14, 'model-chev') +
     `<span class="model-bar" style="transform:scaleX(${e && st.status === 'loading' ? st.progress : 0})"></span>`;
-  ui.pill.title = e ? `${e.nick}: ${e.description}` : 'Большая облачная модель (нужен интернет)';
+  ui.pill.title = e ? `${labelOf(e)}: ${e.description}` : 'Большая облачная модель (нужен интернет)';
 }
 
 function renderProgress() {
@@ -207,7 +215,7 @@ function itemHTML(m) {
     `<button type="button" class="model-item${sel ? ' selected' : ''}" role="option" aria-selected="${sel}" data-id="${esc(m.id)}">` +
     `<span class="model-radio"></span>` +
     `<span class="model-item-main">` +
-    `<span class="model-item-title"><b>${esc(m.nick)}</b> <i>${esc(m.id)}</i>${badge}${thinks}</span>` +
+    `<span class="model-item-title"><b>${esc(labelOf(m))}</b>${m.hidden ? `<i>${esc(m.id)}</i>` : ''}${badge}${thinks}</span>` +
     `<span class="model-item-desc">${esc(m.description)}</span>` +
     `<span class="model-item-meta">${esc(m.paramsText)} параметров · ${fmtBytes(m.bytes)}</span>` +
     `</span><span class="model-item-bar"></span></button>`
@@ -215,12 +223,15 @@ function itemHTML(m) {
 }
 
 function renderMenu() {
-  const list = [...models()].sort((a, b) => b.version - a.version);
+  const list = visibleModels().sort((a, b) => b.version - a.version);
+  const older = models().filter((m) => m.hidden).sort((a, b) => b.version - a.version);
+  const olderOpen = older.some((m) => m.id === st.selected);
   const cloudSel = st.selected === 'cloud';
   ui.menu.innerHTML =
     `<div class="model-menu-head">Модель</div>` +
-    `<div class="model-note">Свои нейросети part-mini обучены с нуля и работают <b>прямо в вашем браузере</b>: веса скачиваются один раз и остаются в кэше.</div>` +
+    `<div class="model-note">Модели работают <b>прямо в вашем браузере</b>: веса скачиваются один раз и остаются в кэше.</div>` +
     list.map(itemHTML).join('') +
+    (older.length ? `<details class="model-more"${olderOpen ? ' open' : ''}><summary>Ранние версии</summary>${older.map(itemHTML).join('')}</details>` : '') +
     (cloudAvailable
       ? `<div class="model-sep"></div>` +
         `<button type="button" class="model-item${cloudSel ? ' selected' : ''}" role="option" aria-selected="${cloudSel}" data-id="cloud">` +
@@ -231,7 +242,7 @@ function renderMenu() {
     `<div class="model-sep"></div>` +
     `<div class="model-settings">` +
     `<label class="model-row"><span>Креативность</span><input type="range" min="0" max="100" step="5" value="${st.settings.creativity}" id="model-creativity"><output id="model-creativity-out">${st.settings.creativity}%</output></label>` +
-    `<label class="model-row check"><input type="checkbox" id="model-showthink"${st.settings.showThink ? ' checked' : ''}><span>Показывать размышления</span></label>` +
+    (currentEntry() && currentEntry().think ? `<label class="model-row check"><input type="checkbox" id="model-showthink"${st.settings.showThink ? ' checked' : ''}><span>Показывать размышления</span></label>` : '') +
     `</div><div class="model-foot" id="model-foot"></div>`;
   renderMenuFooter();
 }
@@ -250,6 +261,7 @@ function renderMenuFooter() {
 }
 
 function render() {
+  emitState();
   if (!ui.pill) return;
   renderPill();
   if (!ui.menu.hidden) renderMenu();
@@ -263,7 +275,7 @@ function toggleMenu(open) {
 }
 
 function buildUI() {
-  const header = document.querySelector('.header');
+  const header = document.getElementById('model-slot');
   if (!header) return;
   const root = document.createElement('div');
   root.className = 'model-switch';
@@ -307,7 +319,7 @@ export async function initModelUI() {
     if (res.ok) st.manifest = await res.json();
   } catch { /* без манифеста остаётся облако */ }
 
-  const saved = (() => { try { return localStorage.getItem(LS_SEL); } catch { return null; } })();
+  const saved = storage.get(LS_SEL);
   const ids = models().map((m) => m.id);
   if (saved === 'cloud' && cloudAvailable) st.selected = 'cloud';
   else if (saved && ids.includes(saved)) st.selected = saved;

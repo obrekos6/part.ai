@@ -22,7 +22,9 @@
         "topK": 12,
         "topP": 0.95,
         "repeatPenalty": 1.1
-      }
+      },
+      "label": "Двоечник",
+      "hidden": true
     },
     {
       "id": "v2",
@@ -44,7 +46,9 @@
         "topK": 40,
         "topP": 0.92,
         "repeatPenalty": 1.05
-      }
+      },
+      "label": "Троечник",
+      "hidden": true
     },
     {
       "id": "v3",
@@ -66,7 +70,8 @@
         "topK": 40,
         "topP": 0.92,
         "repeatPenalty": 1.06
-      }
+      },
+      "label": "Nano"
     }
   ]
 }

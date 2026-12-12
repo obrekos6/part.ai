@@ -1,100 +1,76 @@
-// Левая панель предпросмотра (рендер HTML/CSS/JS)
-let panelCreated = false;
-let overlay, panel, bodyEl, titleEl;
+// Панель предпросмотра: показывает HTML/CSS/JS из ответа в изолированном iframe (без доступа к сайту).
+import { icon } from './icons.js';
+import { highlight } from './highlight.js';
+import { h, $ } from './ui-kit.js';
 
-function createPanel() {
-  if (panelCreated) return;
-  panelCreated = true;
+let el = null;
+let state = { file: '', lang: '', code: '', tab: 'view' };
+const onOpenChange = new Set();
 
-  // Оверлей (используем те же стили, что уже есть в проекте)
-  overlay = document.createElement('div');
-  overlay.className = 'preview-overlay';
-  document.body.appendChild(overlay);
+export const onPreviewChange = (fn) => onOpenChange.add(fn);
+export const isPreviewable = (lang) => ['html', 'htm', 'css', 'js', 'javascript', 'svg'].includes(String(lang || '').toLowerCase());
 
-  // Панель — теперь слева
-  panel = document.createElement('div');
-  panel.className = 'preview-panel preview-panel-left';
-  panel.innerHTML = `
-    <div class="preview-header">
-      <span class="preview-title" id="preview-title-left">Превью</span>
-      <div class="preview-actions">
-        <button class="preview-action-btn" id="preview-refresh-btn">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-          Обновить
-        </button>
-        <button class="preview-close-btn" id="preview-close-btn-left">
-          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-    </div>
-    <div class="preview-body" id="preview-body-left">
-      <div class="preview-empty">Нет содержимого для предпросмотра</div>
-    </div>
-  `;
-  document.body.appendChild(panel);
-
-  titleEl = document.getElementById('preview-title-left');
-  bodyEl = document.getElementById('preview-body-left');
-
-  overlay.addEventListener('click', closePanel);
-  document.getElementById('preview-close-btn-left').addEventListener('click', closePanel);
-
-  document.getElementById('preview-refresh-btn').addEventListener('click', () => {
-    if (panel._lastContent !== undefined) {
-      renderContent(panel._lastLang, panel._lastContent);
-    }
-  });
-}
-
-// Собирает полноценный HTML-документ вокруг фрагмента, чтобы его можно было
-// показать в iframe даже если пришёл просто кусок разметки/css/js.
-function buildIframeDoc(lang, content) {
-  const l = (lang || '').toLowerCase();
-
+function buildDoc(lang, code) {
+  const l = String(lang || '').toLowerCase();
+  const base = 'font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif';
   if (l === 'html' || l === 'htm') {
-    // Если это уже полноценный документ — используем как есть
-    if (/<html[\s>]/i.test(content)) return content;
-    return `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body>${content}</body></html>`;
+    return /<html[\s>]/i.test(code) ? code : `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>${code}</body></html>`;
   }
+  if (l === 'svg') return `<!DOCTYPE html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh">${code}</body></html>`;
+  if (l === 'css') return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>${code}</style></head><body><div style="${base};padding:16px;color:#555">Стили применены к пустой странице: разметки в блоке нет.</div></body></html>`;
+  // javascript
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body style="${base};padding:16px"><div id="app"></div><script>try{${code.replace(/<\/script/gi, '<\\/script')}}catch(e){document.body.insertAdjacentHTML('beforeend','<pre style="color:#c00;white-space:pre-wrap">'+String(e)+'</pre>')}<\/script></body></html>`;
+}
 
-  if (l === 'css') {
-    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>${content}</style></head><body><div style="font-family:sans-serif;padding:16px;color:#333;">Предпросмотр стилей (нет разметки — показан пустой документ со стилями)</div></body></html>`;
+function ensure() {
+  if (el) return el;
+  el = $('#preview');
+  el.innerHTML = '';
+  const head = h('div', { class: 'pv-head' },
+    h('div', { class: 'pv-title', html: icon('eye', 17) }, h('span', { id: 'pv-name' })),
+    h('div', { class: 'pv-tabs' },
+      h('button', { class: 'pv-tab on', type: 'button', 'data-tab': 'view', text: 'Просмотр' }),
+      h('button', { class: 'pv-tab', type: 'button', 'data-tab': 'code', text: 'Код' })),
+    h('button', { class: 'icon-btn', type: 'button', id: 'pv-refresh', title: 'Обновить', 'aria-label': 'Обновить', html: icon('refresh', 18) }),
+    h('button', { class: 'icon-btn', type: 'button', id: 'pv-close', title: 'Закрыть', 'aria-label': 'Закрыть', html: icon('x', 19) }));
+  el.append(head, h('div', { class: 'pv-body', id: 'pv-body' }));
+  head.addEventListener('click', (e) => {
+    const t = e.target.closest('.pv-tab');
+    if (t) { state.tab = t.dataset.tab; draw(); }
+  });
+  $('#pv-refresh').addEventListener('click', draw);
+  $('#pv-close').addEventListener('click', closePreview);
+  return el;
+}
+
+function draw() {
+  if (!el) return;
+  $('#pv-name').textContent = state.file;
+  el.querySelectorAll('.pv-tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab));
+  const body = $('#pv-body');
+  body.innerHTML = '';
+  if (state.tab === 'code') {
+    body.append(h('div', { class: 'pv-code' }, h('pre', {}, h('code', { html: highlight(state.code, state.lang) }))));
+    return;
   }
-
-  if (l === 'javascript' || l === 'js') {
-    return `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body><div id="app" style="font-family:sans-serif;padding:16px;color:#333;"></div><script>try{${content}}catch(e){document.body.innerHTML='<pre style="color:red;padding:16px;">'+e+'</pre>';}</script></body></html>`;
-  }
-
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body><pre style="padding:16px;white-space:pre-wrap;">${content.replace(/</g, '&lt;')}</pre></body></html>`;
+  const frame = h('iframe', { title: 'Предпросмотр', sandbox: 'allow-scripts allow-forms allow-modals allow-popups', referrerpolicy: 'no-referrer' });
+  frame.srcdoc = buildDoc(state.lang, state.code);
+  body.append(frame);
 }
 
-function renderContent(lang, content) {
-  bodyEl.innerHTML = '';
-  const iframe = document.createElement('iframe');
-  iframe.className = 'preview-iframe';
-  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-modals allow-popups');
-  bodyEl.appendChild(iframe);
-
-  const doc = buildIframeDoc(lang, content || '');
-  iframe.srcdoc = doc;
+export function openPreview(file, lang, code) {
+  ensure();
+  state = { file, lang, code, tab: 'view' };
+  el.hidden = false;
+  draw();
+  onOpenChange.forEach((f) => f(true));
 }
 
-function openPanel(fileName, extension, content) {
-  createPanel();
-  titleEl.textContent = fileName || 'Превью';
-
-  panel._lastLang = extension;
-  panel._lastContent = content;
-
-  renderContent(extension, content);
-
-  overlay.classList.add('active');
-  panel.classList.add('active');
+export function closePreview() {
+  if (!el || el.hidden) return;
+  el.hidden = true;
+  $('#pv-body').innerHTML = '';
+  onOpenChange.forEach((f) => f(false));
 }
 
-function closePanel() {
-  overlay?.classList.remove('active');
-  panel?.classList.remove('active');
-}
-
-export { openPanel, closePanel };
+export const previewOpen = () => !!el && !el.hidden;
