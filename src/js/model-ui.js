@@ -5,6 +5,8 @@ import { LocalModelClient } from './llm/client.js';
 import '../css/model-ui.css';
 
 const BASE = import.meta.env.BASE_URL || '/';
+/* в сборке для песочницы (VITE_NO_CLOUD=1) облако недоступно: интернет-запросы к другим серверам запрещены */
+export const cloudAvailable = import.meta.env.VITE_NO_CLOUD !== '1';
 const LS_SEL = 'part-ai-model';
 const LS_SET = 'part-ai-model-settings';
 const CACHE_NAME = 'part-ai-models-v1';
@@ -12,6 +14,7 @@ const modelBase = () => new URL(`${BASE}model/`, location.href).href;
 
 const client = new LocalModelClient();
 const st = {
+  booting: true,
   manifest: null,
   selected: 'cloud', // id модели или 'cloud'
   status: 'idle', // idle | loading | ready | error
@@ -29,6 +32,7 @@ let loadChain = Promise.resolve();
 let loadingId = null;
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ruPlural = (n, one, few, many) => { const a = n % 100, b = n % 10; return a >= 11 && a <= 14 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many; };
 const fmtBytes = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} КБ` : `${(n / 1048576).toFixed(1).replace('.', ',')} МБ`);
 
 function loadSettings() {
@@ -59,14 +63,19 @@ function startLoad(entry) {
   st.phase = 'download';
   st.error = null;
   render();
-  return client
-    .load(entry, (p) => {
+  let pending;
+  try {
+    pending = client.load(entry, (p) => {
       st.phase = p.phase;
       st.progress = p.total ? Math.min(1, p.loaded / p.total) : 0;
       if (p.phase === 'init') st.progress = 1;
       renderProgress();
       notify({ ...p, id: entry.id, entry });
-    }, modelBase())
+    }, modelBase());
+  } catch (err) {
+    pending = Promise.reject(err); /* например, браузер не умеет модульные воркеры */
+  }
+  return pending
     .then((info) => {
       st.infoById[entry.id] = info;
       st.cached.add(entry.id);
@@ -126,7 +135,7 @@ export const stopGenerating = () => client.stop();
 
 /** Если локальная модель не взлетела — тихо переключаемся на облако. */
 export function fallbackToCloud() {
-  select('cloud', { silent: true });
+  if (cloudAvailable) select('cloud', { silent: true });
 }
 
 /* ---------------------------------------------------------------- выбор */
@@ -164,14 +173,15 @@ async function detectCached() {
 
 /* ---------------------------------------------------------------- отрисовка */
 function dotClass() {
+  if (st.booting) return 'idle';
   if (!isLocalSelected()) return 'cloud';
   return st.status === 'ready' ? 'ready' : st.status === 'loading' ? 'loading' : st.status === 'error' ? 'error' : 'idle';
 }
 
 function renderPill() {
   const e = currentEntry();
-  const name = e ? e.nick : 'Облако';
-  const sub = e ? e.paramsText : 'интернет';
+  const name = st.booting ? 'Модель' : e ? e.nick : 'Облако';
+  const sub = st.booting ? '…' : e ? e.paramsText : 'интернет';
   let extra = '';
   if (e && st.status === 'loading') extra = ` · ${Math.round(st.progress * 100)}%`;
   ui.pill.innerHTML =
@@ -211,11 +221,13 @@ function renderMenu() {
     `<div class="model-menu-head">Модель</div>` +
     `<div class="model-note">Свои нейросети part-mini обучены с нуля и работают <b>прямо в вашем браузере</b>: веса скачиваются один раз и остаются в кэше.</div>` +
     list.map(itemHTML).join('') +
-    `<div class="model-sep"></div>` +
-    `<button type="button" class="model-item${cloudSel ? ' selected' : ''}" role="option" aria-selected="${cloudSel}" data-id="cloud">` +
-    `<span class="model-radio"></span><span class="model-item-main">` +
-    `<span class="model-item-title"><b>Облако</b><span class="model-badge">большая модель</span></span>` +
-    `<span class="model-item-desc">Умная и серьёзная, отвечает через интернет.</span></span></button>` +
+    (cloudAvailable
+      ? `<div class="model-sep"></div>` +
+        `<button type="button" class="model-item${cloudSel ? ' selected' : ''}" role="option" aria-selected="${cloudSel}" data-id="cloud">` +
+        `<span class="model-radio"></span><span class="model-item-main">` +
+        `<span class="model-item-title"><b>Облако</b><span class="model-badge">большая модель</span></span>` +
+        `<span class="model-item-desc">Умная и серьёзная, отвечает через интернет.</span></span></button>`
+      : '') +
     `<div class="model-sep"></div>` +
     `<div class="model-settings">` +
     `<label class="model-row"><span>Креативность</span><input type="range" min="0" max="100" step="5" value="${st.settings.creativity}" id="model-creativity"><output id="model-creativity-out">${st.settings.creativity}%</output></label>` +
@@ -232,7 +244,7 @@ function renderMenuFooter() {
   const i = st.infoById[e.id];
   const bits = [];
   if (st.status === 'error') bits.push(`ошибка загрузки: ${esc(st.error || '')}`);
-  else if (i) bits.push(`${i.layers} слоёв · ctx ${i.ctx}`);
+  else if (i) bits.push(`${i.layers} ${ruPlural(i.layers, 'слой', 'слоя', 'слоёв')} · память ${i.ctx} токенов`);
   if (st.tps) bits.push(`${Math.round(st.tps)} ток/с на вашем устройстве`);
   f.textContent = bits.join(' · ') || 'Ничего не отправляется на сервер.';
 }
@@ -297,12 +309,13 @@ export async function initModelUI() {
 
   const saved = (() => { try { return localStorage.getItem(LS_SEL); } catch { return null; } })();
   const ids = models().map((m) => m.id);
-  if (saved === 'cloud') st.selected = 'cloud';
+  if (saved === 'cloud' && cloudAvailable) st.selected = 'cloud';
   else if (saved && ids.includes(saved)) st.selected = saved;
   else if (st.manifest && ids.includes(st.manifest.default)) st.selected = st.manifest.default;
-  else st.selected = 'cloud';
+  else st.selected = cloudAvailable ? 'cloud' : ids[ids.length - 1] || 'cloud';
 
   await detectCached();
+  st.booting = false;
   render();
 
   // заранее качаем выбранную модель, пока человек читает страницу (если трафик не экономят)

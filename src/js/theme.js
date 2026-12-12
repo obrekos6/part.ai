@@ -1,3 +1,5 @@
+import { storage } from './storage.js';
+
 const themeToggle = document.getElementById('theme-toggle');
 const themeIcon = document.getElementById('theme-icon');
 const sparkleIcon = '<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/>';
@@ -41,16 +43,16 @@ function initTheme() {
       document.documentElement.style.setProperty('--y', `${y}px`);
       document.documentElement.style.setProperty('--r', `${maxRadius}px`);
       transition.finished.then(() => {
-        localStorage.setItem('part-ai-theme', newTheme);
+        storage.set('part-ai-theme', newTheme);
       });
     } else {
       applyTheme(newTheme);
-      localStorage.setItem('part-ai-theme', newTheme);
+      storage.set('part-ai-theme', newTheme);
     }
   });
 
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-    if (!localStorage.getItem('part-ai-theme')) {
+    if (!storage.get('part-ai-theme')) {
       const newTheme = e.matches ? 'dark' : 'light';
       applyTheme(newTheme);
     }

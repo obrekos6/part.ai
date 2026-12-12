@@ -1,10 +1,12 @@
+import { storage } from './storage.js';
+
 const sidebar = document.getElementById('sidebar');
 const toggleBtn = document.getElementById('toggle-btn');
 const sidebarOverlay = document.getElementById('sidebar-overlay');
 const newChatBtn = document.getElementById('new-chat-btn');
 const messageInput = document.getElementById('message-input');
 
-let isSidebarVisible = localStorage.getItem('part-ai-sidebar') !== 'hidden';
+let isSidebarVisible = storage.get('part-ai-sidebar') !== 'hidden';
 
 const closeIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>`;
 const openIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg>`;
@@ -28,13 +30,13 @@ function toggleSidebar() {
   isSidebarVisible = !isSidebarVisible;
   applySidebarState();
   if (!isMobile()) {
-    localStorage.setItem('part-ai-sidebar', isSidebarVisible ? 'visible' : 'hidden');
+    storage.set('part-ai-sidebar', isSidebarVisible ? 'visible' : 'hidden');
   }
 }
 
 function initSidebar() {
   // Применяем сохранённое состояние сайдбара мгновенно, без анимации
-  if (localStorage.getItem('part-ai-sidebar') === 'hidden') {
+  if (storage.get('part-ai-sidebar') === 'hidden') {
     isSidebarVisible = false;
     sidebar.classList.add('pre-hidden');
     // Убираем pre-hidden после первого рендера, чтобы анимация снова работала

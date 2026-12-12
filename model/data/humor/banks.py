@@ -120,7 +120,54 @@ def entity_pool(spec: str, rng):
         return NAME_ENTS
     if kind == "emotion":
         return EMOTIONS
+    if kind == "state":
+        return STATES
     if kind == "unknown":
         w = rng.choice(RARE) if rng.random() < 0.45 else pseudo_word(rng)
         return [Entity(w, w, "unknown")]
     raise KeyError(f"неизвестный банк сущностей: {spec}")
+
+
+# состояния человека: «я {x}» — для рода берём формы без согласования (глаголы/краткие формы на «-ю», «-у»)
+_STATES = """
+sad: устал, расстроен, боюсь, переживаю, волнуюсь, скучаю, грущу, злюсь, нервничаю, огорчён, в панике
+happy: счастлив, рад, в восторге, влюблён, доволен, в хорошем настроении, летаю от радости, радуюсь
+bored: скучаю, зеваю, ничего не хочу, лентяйничаю, валяюсь на диване
+"""
+STATES = []
+for _line in _STATES.strip().split("\n"):
+    _cat, _, _rest = _line.partition(":")
+    for _w in _rest.split(","):
+        if _w.strip():
+            STATES.append(Entity(_w.strip(), _w.strip(), _cat.strip()))
+
+# английский для простых существительных (кто-то спросит «как по-английски …»)
+EN = {
+    "борщ": "borscht", "пельмени": "dumplings", "пицца": "pizza", "суши": "sushi", "бургер": "burger", "картошка": "potato",
+    "шоколад": "chocolate", "мороженое": "ice cream", "сыр": "cheese", "торт": "cake", "чай": "tea", "кофе": "coffee",
+    "арбуз": "watermelon", "банан": "banana", "яблоко": "apple", "хлеб": "bread", "молоко": "milk", "огурец": "cucumber",
+    "помидор": "tomato", "лимон": "lemon", "кот": "cat", "собака": "dog", "хомяк": "hamster", "слон": "elephant", "лиса": "fox",
+    "медведь": "bear", "корова": "cow", "лошадь": "horse", "жираф": "giraffe", "утка": "duck", "рыбка": "fish", "сова": "owl",
+    "обезьяна": "monkey", "волк": "wolf", "заяц": "hare", "лягушка": "frog", "кролик": "rabbit", "пчела": "bee",
+    "парта": "desk", "учитель": "teacher", "тетрадь": "notebook", "ручка": "pen", "портфель": "school bag", "урок": "lesson",
+    "школа": "school", "доска": "board", "учебник": "textbook", "экзамен": "exam", "класс": "classroom",
+    "компьютер": "computer", "телефон": "phone", "интернет": "internet", "код": "code", "сайт": "website", "игра": "game",
+    "клавиатура": "keyboard", "ноутбук": "laptop", "робот": "robot", "пароль": "password",
+    "дождь": "rain", "снег": "snow", "солнце": "sun", "луна": "moon", "море": "sea", "гора": "mountain", "лес": "forest",
+    "ветер": "wind", "радуга": "rainbow", "звезда": "star", "река": "river", "зима": "winter", "лето": "summer", "осень": "autumn",
+    "весна": "spring", "диван": "sofa", "холодильник": "fridge", "чайник": "kettle", "зеркало": "mirror", "окно": "window",
+    "дверь": "door", "стол": "table", "стул": "chair", "кровать": "bed", "ключи": "keys", "очки": "glasses", "часы": "watch",
+    "друг": "friend", "любовь": "love", "счастье": "happiness", "время": "time", "музыка": "music", "мечта": "dream",
+    "город": "city", "магазин": "shop", "музей": "museum", "парк": "park", "пляж": "beach", "дача": "country house",
+}
+
+
+def ru_plural(n: int, one: str, few: str, many: str) -> str:
+    n100, n10 = n % 100, n % 10
+    if 11 <= n100 <= 14:
+        return many
+    if n10 == 1:
+        return one
+    if 2 <= n10 <= 4:
+        return few
+    return many

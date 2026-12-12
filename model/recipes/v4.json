@@ -1,0 +1,15 @@
+{
+  "id": "v4",
+  "version": 4,
+  "nick": "Отличник",
+  "description": "5 слоёв, ~5 млн параметров. Умеет «думать вслух» перед ответом, помнит ход разговора, пишет мини-страницы и код. Учился на моих диалогах и 150 тысячах сгенерированных юмор-движком.",
+  "model": {"dim": 256, "layers": 5, "heads": 4, "ff": 704, "ctx": 640},
+  "bpe_merges": 3000,
+  "think": true,
+  "data": [
+    {"golden": "data/golden/*.txt", "repeat": 14, "augment": true, "val": false},
+    {"jsonl": "data/out/engine_v4.jsonl", "repeat": 1, "augment": false}
+  ],
+  "train": {"steps": 3600, "batch_tokens": 8192, "lr": 0.0018, "min_lr_frac": 0.1, "warmup": 150, "wd": 0.05, "ema": 0.997, "eval_every": 600, "log_every": 100, "seed": 4, "bf16": true},
+  "sampling": {"temperature": 0.7, "topK": 40, "topP": 0.92, "repeatPenalty": 1.05}
+}

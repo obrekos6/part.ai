@@ -17,7 +17,40 @@ async function sha256Hex(buf) {
   return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function download(url, total, onProgress) {
+function b64ToBuffer(text) {
+  const bin = atob(text.replace(/\s+/g, ''));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+
+// Некоторые хостинги отдают только «текстовые» типы файлов — тогда веса лежат как base64-текст (encoding: "base64" в models.json).
+async function downloadBase64(url, total, onProgress) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
+  const reader = res.body && res.body.getReader ? res.body.getReader() : null;
+  const dec = new TextDecoder();
+  let text = '';
+  if (!reader) {
+    text = await res.text();
+  } else {
+    let loaded = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += dec.decode(value, { stream: true });
+      loaded += value.length;
+      onProgress(Math.round(loaded * 0.75), total || Math.round(loaded * 0.75));
+    }
+    text += dec.decode();
+  }
+  const buf = b64ToBuffer(text);
+  onProgress(buf.byteLength, buf.byteLength);
+  return buf;
+}
+
+async function download(url, total, onProgress, encoding) {
+  if (encoding === 'base64') return downloadBase64(url, total, onProgress);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
   const reader = res.body && res.body.getReader ? res.body.getReader() : null;
@@ -41,7 +74,7 @@ async function download(url, total, onProgress) {
   return out.buffer;
 }
 
-async function loadModel({ reqId, url, bytes, sha }) {
+async function loadModel({ reqId, url, bytes, sha, encoding }) {
   const key = `${url}?h=${(sha || 'x').slice(0, 16)}`;
   if (lm && loadedKey === key) {
     post({ type: 'ready', reqId, info: lm.info(), fromCache: true, already: true });
@@ -67,7 +100,7 @@ async function loadModel({ reqId, url, bytes, sha }) {
   }
 
   if (!buf) {
-    buf = await download(url, bytes, (loaded, total) => post({ type: 'progress', reqId, phase: 'download', loaded, total }));
+    buf = await download(url, bytes, (loaded, total) => post({ type: 'progress', reqId, phase: 'download', loaded, total }), encoding);
     if (sha) {
       const got = await sha256Hex(buf);
       if (got && got !== sha) throw new Error('файл модели повреждён (контрольная сумма не совпала)');

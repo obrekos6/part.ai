@@ -71,6 +71,12 @@ class Ctx:
         if not bank:
             raise KeyError(f"нет банка слов «{what}»")
         v = self.rng.choice(bank)
+        if re.search(r"\d", name):  # {petname1} {petname2}: разные значения из одного банка
+            used = {val for k, val in self.bound.items() if k != name and re.match(re.escape(base) + r"\d*(@\w*)?$", k)}
+            for _ in range(8):
+                if v not in used:
+                    break
+                v = self.rng.choice(bank)
         if "{" in v or "[" in v or "\\" in v:
             self.depth += 1
             if self.depth > 6:

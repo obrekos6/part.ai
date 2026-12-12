@@ -44,7 +44,7 @@ export class LocalModelClient {
   /** entry: {id, file, bytes, sha256}; baseUrl — откуда брать файл (по умолчанию — страница). */
   load(entry, onProgress = () => {}, baseUrl = location.href) {
     const url = new URL(entry.file, baseUrl).href;
-    return this._request({ type: 'load', url, bytes: entry.bytes, sha: entry.sha256 }, (m) => {
+    return this._request({ type: 'load', url, bytes: entry.bytes, sha: entry.sha256, encoding: entry.encoding }, (m) => {
       if (m.type === 'progress') { onProgress(m); return undefined; }
       if (m.type === 'ready') { this.loadedId = entry.id; return { ...m.info, fromCache: !!m.fromCache }; }
       return undefined;

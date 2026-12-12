@@ -1,5 +1,6 @@
-import { isLocalSelected, currentEntry, ensureModelLoaded, generate, stopGenerating, fallbackToCloud } from './model-ui.js';
+import { isLocalSelected, currentEntry, ensureModelLoaded, generate, stopGenerating, fallbackToCloud, cloudAvailable } from './model-ui.js';
 import { safetyReply } from './llm/guard.js';
+import { storage } from './storage.js';
 
 const form = document.getElementById('chat-form');
 const input = document.getElementById('message-input');
@@ -24,7 +25,7 @@ const PREVIEWABLE_LANGS = new Set(['html', 'htm', 'css', 'js', 'javascript']);
 /* localStorage */
 function loadFromStorage() {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
+    const saved = storage.get(STORAGE_KEY);
     if (saved) {
       const data = JSON.parse(saved);
       allMessages = data.allMessages || [];
@@ -32,14 +33,14 @@ function loadFromStorage() {
       return data.chatStarted || false;
     }
   } catch (e) {
-    localStorage.removeItem(STORAGE_KEY);
+    storage.remove(STORAGE_KEY);
   }
   return false;
 }
 
 function saveToStorage() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    storage.set(STORAGE_KEY, JSON.stringify({
       allMessages,
       messageHistory,
       chatStarted,
@@ -742,6 +743,10 @@ async function streamLocalResponse() {
   } catch (err) {
     console.warn('Локальная модель не загрузилась, переключаюсь на облако:', err);
     hideTypingIndicator();
+    if (!cloudAvailable) {
+      addMessage(`Не удалось загрузить модель: ${(err && err.message) || err}`, false);
+      return '';
+    }
     fallbackToCloud();
     return CLOUD_FALLBACK;
   }

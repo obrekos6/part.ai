@@ -4,19 +4,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>part.ai</title>
+    <meta name="claude:search" content="A chat window where you talk to part-mini, a tiny neural network trained from scratch that runs entirely in your browser. You type a message and it answers in Russian with jokes, short code and mini web pages. It has light and dark themes, a model-version picker and a sidebar. Similar to a small ChatGPT-style assistant.">
 
     <!-- Блокируем отрисовку до применения темы и сайдбара -->
     <script>
         (function() {
-            const savedTheme = localStorage.getItem('part-ai-theme');
-            const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-            const theme = savedTheme || (prefersDark ? 'dark' : 'light');
+            var savedTheme = null, sidebarHidden = false;
+            try { savedTheme = localStorage.getItem('part-ai-theme'); sidebarHidden = localStorage.getItem('part-ai-sidebar') === 'hidden'; } catch (e) { /* хранилище недоступно */ }
+            var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+            var theme = savedTheme || (prefersDark ? 'dark' : 'light');
             document.documentElement.setAttribute('data-theme', theme);
-
-            const sidebarHidden = localStorage.getItem('part-ai-sidebar') === 'hidden';
-            if (sidebarHidden) {
-                document.documentElement.style.setProperty('--sidebar-start-hidden', '1');
-            }
+            if (sidebarHidden) document.documentElement.style.setProperty('--sidebar-start-hidden', '1');
         })();
     </script>
 

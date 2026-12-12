@@ -1,6 +1,6 @@
 {
   "format": "part-mini-manifest/1",
-  "default": "v2",
+  "default": "v3",
   "models": [
     {
       "id": "v1",
@@ -44,6 +44,28 @@
         "topK": 40,
         "topP": 0.92,
         "repeatPenalty": 1.05
+      }
+    },
+    {
+      "id": "v3",
+      "version": 3,
+      "nick": "Хорошист",
+      "file": "part-v3.pmb",
+      "bytes": 2360736,
+      "sha256": "fa184b576bd3b810164a4a436075eb8d2eb3729b97166e2207c09b561181d815",
+      "params": 2284224,
+      "paramsText": "2,3 млн",
+      "layers": 4,
+      "dim": 192,
+      "ctx": 384,
+      "vocab": 2672,
+      "think": false,
+      "description": "4 слоя, 2,4 млн параметров. Учится на ручных диалогах и на ста тысячах сгенерированных юмор-движком: уже обобщает на незнакомые слова.",
+      "sampling": {
+        "temperature": 0.75,
+        "topK": 40,
+        "topP": 0.92,
+        "repeatPenalty": 1.06
       }
     }
   ]

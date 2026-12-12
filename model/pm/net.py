@@ -131,10 +131,11 @@ class PartLM(nn.Module):
         h = self.hidden(idx)
         if targets is None:
             return self.head(h)
-        sel = weights > 0
-        logits = self.head(h[sel]).float()
-        loss = F.cross_entropy(logits, targets[sel], reduction="none")
-        w = weights[sel].float()
+        # форма тензоров постоянна (B*T): выбирать позиции по маске нельзя — у oneDNN на каждую новую форму
+        # создаётся новое ядро, и память растёт без остановки
+        logits = self.head(h).float()
+        loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1), reduction="none").view_as(weights)
+        w = weights.float()
         return (loss * w).sum() / w.sum().clamp(min=1.0)
 
     @torch.no_grad()

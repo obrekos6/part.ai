@@ -17,13 +17,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..")))
 
 from data.humor import mathgen  # noqa: E402
-from data.humor.banks import BANKS, entity_pool, pseudo_word  # noqa: E402
+from data.humor.banks import BANKS, EN, NOUNS, entity_pool, pseudo_word, ru_plural  # noqa: E402
 from data.humor.dsl import Ctx, expand, parse_tpl  # noqa: E402
 from data.humor.think import make_think  # noqa: E402
 from pm.data import Dialogue, augment_user, save_jsonl  # noqa: E402
 
 # веса питоновских генераторов (шаблонные интенты берут вес из .tpl)
-PY_WEIGHTS = {"math": 14, "gibberish": 3, "statement": 0}
+PY_WEIGHTS = {"math": 14, "gibberish": 3, "translate": 4, "letters": 3}
 
 
 def load_intents():
@@ -83,7 +83,7 @@ def gen_template(intent, rng, follow_p, with_think):
 
     def pick_answer(cat_hint):
         cands = None
-        if cat_hint in intent.answers and rng.random() < 0.75:
+        if cat_hint in intent.answers and ("*" not in intent.answers or rng.random() < 0.75):
             cands = intent.answers[cat_hint]
         if not cands:
             cands = intent.answers.get("*") or next(iter(intent.answers.values()))
@@ -105,15 +105,12 @@ def gen_template(intent, rng, follow_p, with_think):
         uq = clean(expand(q, ctx))
         ua = clean(expand(a, ctx))
         turns += [("user", augment_user(uq, rng) if rng.random() < 0.3 else uq), ("bot", ua)]
-        if with_think:
-            thinks.insert(0, thinks[0]) if False else None
     # think только к последнему ответу бота (так учим и браузер: вывод думалки показывается только в свежем ответе)
     th = [None] * (len(turns) // 2)
     if with_think:
+        th[0] = thinks[0]
         if len(turns) > 2:
-            th[-1] = make_think(intent.name + "_follow" if False else "follow", turns[:-1], turns[-1][1], rng, turns[-2][1])
-        else:
-            th[-1] = thinks[0]
+            th[-1] = make_think("follow", turns[:-1], turns[-1][1], rng, turns[-2][1])
     return Dialogue(intent.name, turns, th, src="engine")
 
 
@@ -124,6 +121,55 @@ def gen_math(rng, follow_p, with_think):
     prompt = augment_user(prompt, rng) if rng.random() < 0.5 else prompt
     d = Dialogue("math", [("user", prompt), ("bot", ans)], [think if with_think else None], src="engine")
     return d
+
+
+def gen_translate(rng, follow_p, with_think):
+    ru = rng.choice(sorted(EN))
+    en = EN[ru]
+    ctx = Ctx(rng, BANKS, [])
+    if rng.random() < 0.7:
+        p = rng.choice([f"как по-английски {ru}?", f"переведи на английский {ru}", f"{ru} по-английски", f"как будет {ru} на английском?", f"переведи слово {ru}", f"как сказать {ru} по-английски", f"{ru} на английском"])
+        a = rng.choice([
+            f"{ru.capitalize()} по-английски — **{en}**. [Запомнить просто: повторяйте, пока не надоест|Надеюсь, вас поймут — а если нет, вините произношение]. [{{close}}|]",
+            f"**{en}**. [По-русски — {ru}, по-английски — {en}.|Вот и весь перевод.|Звучит почти как по-русски, правда?] [{{close}}|]",
+            f"Если коротко: «{ru}» — это «{en}». [Остальные слова проверьте у словаря: я переводчик начинающий.|{{modest}}.]",
+        ])
+        th = f"Просят перевести «{ru}» на английский. Знаю: «{en}». Скажу прямо и без лишних слов."
+    else:
+        p = rng.choice([f"что значит {en}?", f"переведи {en}", f"что такое {en} по-русски", f"как перевести {en}?", f"переведи на русский {en}", f"{en} — это что?"])
+        a = rng.choice([
+            f"«{en.capitalize()}» — это «{ru}». [Лёгкое слово, запоминайте.|Школьная программа не обманет.|Поздравляю, ваш словарный запас вырос на единицу.] [{{close}}|]",
+            f"{en.capitalize()} по-русски — **{ru}**. [{{modest}}.|Если сомневаетесь — проверьте в словаре.]",
+        ])
+        th = f"Нужен перевод слова «{en}». Это «{ru}». Отвечу коротко."
+    p = safe_augment(p, rng)
+    ans = clean(expand(a, ctx))
+    return Dialogue("translate_en", [("user", p), ("bot", ans)], [th if with_think else None], src="engine")
+
+
+def gen_letters(rng, follow_p, with_think):
+    e = rng.choice(NOUNS)
+    w = e.nom
+    n = len(w.replace(" ", ""))
+    ctx = Ctx(rng, BANKS, [])
+    if rng.random() < 0.7:
+        p = rng.choice([f"сколько букв в слове {w}?", f"сколько букв в слове «{w}»?", f"посчитай буквы в слове {w}", f"сколько букв в {w}"])
+        word = ru_plural(n, "буква", "буквы", "букв")
+        a = rng.choice([
+            f"В слове «{w}» **{n}** {word}. [Считал по пальцам, которых у меня нет, — поэтому считал по параметрам.|Проверьте — вдруг я ошибся.|Школьники подтвердят.]",
+            f"{n} {word}! [Ровно столько, сколько нужно.|Честно посчитал два раза.|Если не верите — пересчитайте.] [{{close}}|]",
+        ])
+        th = f"Нужно посчитать буквы в слове «{w}». Считаю: {n}. Отвечу коротко."
+    else:
+        p = rng.choice([f"какая первая буква в слове {w}?", f"с какой буквы начинается {w}?", f"на какую букву начинается слово {w}?"])
+        a = rng.choice([
+            f"Слово «{w}» начинается на букву **{w[0].upper()}**. [Это легко, если не торопиться.|Проверено: ошибки быть не должно.|Школьная программа, первый класс.]",
+            f"На «{w[0].upper()}». [Простой вопрос, но приятно ответить без ошибок.|{{close}}]",
+        ])
+        th = f"Спрашивают первую букву слова «{w}». Это «{w[0].upper()}». Отвечу коротко."
+    p = safe_augment(p, rng)
+    ans = clean(expand(a, ctx))
+    return Dialogue("letters", [("user", p), ("bot", ans)], [th if with_think else None], src="engine")
 
 
 _SMASH = ["asdfgh", "qwerty", "йцукен", "ыыыы", "аааааа", "ппппп", "фывапр", "zxcvbn", "лвыалоывл", "ghjkl", "ёёёё", "ъъъ", "ukhfv", "hhhh", "мммм", "жжж", "уууу", "ввв", "яяя", "хмммм"]
@@ -158,8 +204,8 @@ def gen_gibberish(rng, follow_p, with_think):
 def build(n, seed, follow_p, with_think):
     rng = random.Random(seed)
     intents = load_intents()
-    names = [i.name for i in intents] + [k for k, w in PY_WEIGHTS.items() if w > 0 and k != "statement"]
-    weights = [i.weight for i in intents] + [w for k, w in PY_WEIGHTS.items() if w > 0 and k != "statement"]
+    names = [i.name for i in intents] + [k for k, w in PY_WEIGHTS.items() if w > 0]
+    weights = [i.weight for i in intents] + [w for k, w in PY_WEIGHTS.items() if w > 0]
     by_name = {i.name: i for i in intents}
     out = []
     counts = Counter()
@@ -172,6 +218,10 @@ def build(n, seed, follow_p, with_think):
             d = gen_math(rng, follow_p, with_think)
         elif name == "gibberish":
             d = gen_gibberish(rng, follow_p, with_think)
+        elif name == "translate":
+            d = gen_translate(rng, follow_p, with_think)
+        elif name == "letters":
+            d = gen_letters(rng, follow_p, with_think)
         else:
             d = gen_template(by_name[name], rng, follow_p, with_think)
         key = (d.turns[0][1], d.turns[-1][1])

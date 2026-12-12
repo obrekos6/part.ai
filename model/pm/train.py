@@ -15,11 +15,12 @@ import os
 import random
 import time
 
+import numpy as np
 import torch
 
-from .bpe import BPE, train_bpe
+from .bpe import BPE, load_tokenizer, train_bpe
 from .chat import train_example
-from .data import Dialogue, approx_params, augment_user, fmt_params, load_golden, load_jsonl, subst
+from .data import Dialogue, approx_params, augment_user, fmt_layers, fmt_params, load_golden, load_jsonl, subst
 from .export import export_pmb
 from .net import Config, PartLM
 
@@ -78,36 +79,38 @@ def plan_texts(plan):
             yield th
 
 
+PAD_TO = 16  # длины батчей кратны 16: мало разных форм тензоров -> память не пухнет, ядра oneDNN переиспользуются
+
+
 def make_batches(examples, max_tokens, rng):
+    """-> список (индексы, длина L); внутри батча похожие по длине примеры."""
     order = sorted(range(len(examples)), key=lambda i: len(examples[i][0]))
-    out, cur, cur_max = [], [], 0
+    out, cur, cur_L = [], [], 0
     for i in order:
-        L = len(examples[i][0]) - 1
-        new_max = max(cur_max, L)
-        if cur and new_max * (len(cur) + 1) > max_tokens:
-            out.append(cur)
-            cur, new_max = [], L
+        L = ((len(examples[i][0]) - 1 + PAD_TO - 1) // PAD_TO) * PAD_TO
+        if cur and L * (len(cur) + 1) > max_tokens:
+            out.append((cur, cur_L))
+            cur = []
         cur.append(i)
-        cur_max = new_max
+        cur_L = L
     if cur:
-        out.append(cur)
+        out.append((cur, cur_L))
     rng.shuffle(out)
     return out
 
 
-def collate(examples, idxs):
-    L = max(len(examples[i][0]) for i in idxs) - 1
+def collate(examples, idxs, L):
     B = len(idxs)
-    x = torch.zeros(B, L, dtype=torch.long)
-    y = torch.zeros(B, L, dtype=torch.long)
-    w = torch.zeros(B, L)
+    x = np.zeros((B, L), dtype=np.int64)
+    y = np.zeros((B, L), dtype=np.int64)
+    w = np.zeros((B, L), dtype=np.float32)
     for b, i in enumerate(idxs):
         ids, ww = examples[i]
         n = len(ids) - 1
-        x[b, :n] = torch.tensor(ids[:-1])
-        y[b, :n] = torch.tensor(ids[1:])
-        w[b, :n] = torch.tensor(ww[1:], dtype=torch.float32)
-    return x, y, w
+        x[b, :n] = ids[:-1]
+        y[b, :n] = ids[1:]
+        w[b, :n] = ww[1:]
+    return torch.from_numpy(x), torch.from_numpy(y), torch.from_numpy(w)
 
 
 @torch.no_grad()
@@ -116,8 +119,8 @@ def evaluate(model, examples, max_tokens, use_bf16):
         return float("nan")
     model.eval()
     tot, cnt = 0.0, 0.0
-    for idxs in make_batches(examples, max_tokens, random.Random(0)):
-        x, y, w = collate(examples, idxs)
+    for idxs, L in make_batches(examples, max_tokens, random.Random(0)):
+        x, y, w = collate(examples, idxs, L)
         with torch.autocast("cpu", dtype=torch.bfloat16, enabled=use_bf16):
             loss = model(x, y, w)
         n = float((w > 0).sum())
@@ -159,13 +162,19 @@ def main(argv=None):
         "%P%": fmt_params(approx_params(mcfg)),
         "%VER%": recipe["nick"],
         "%CTX%": str(mcfg["ctx"]),
+        "%L%": fmt_layers(mcfg["layers"]),
     }
     say(f"== {rid} «{recipe['nick']}»: данные...")
     train_plan, val_plan = load_sources(recipe, rng)
     say(f"   примеров: train {len(train_plan)}, val {len(val_plan)}; подстановки {recipe['_subs']}")
 
-    say("   токенайзер (BPE)...")
-    bpe = train_bpe(plan_texts(train_plan), recipe["bpe_merges"], verbose=False)
+    init = recipe.get("init_from")  # дообучение: берём токенайзер и веса прошлой версии
+    if init:
+        say(f"   токенайзер: берём у {init}")
+        bpe = load_tokenizer(os.path.join(MODEL_DIR, "runs", init, "tokenizer.json"))
+    else:
+        say("   токенайзер (BPE)...")
+        bpe = train_bpe(plan_texts(train_plan), recipe["bpe_merges"], verbose=False)
     cfg = Config(vocab=bpe.vocab_size, **{k: v for k, v in recipe["model"].items()})
     cfg.tie = recipe["model"].get("tie", True)
     ctx = cfg.ctx
@@ -175,14 +184,20 @@ def main(argv=None):
         for hist, ans, th in plan:
             ids, w = train_example(bpe, hist, ans, th)
             if len(ids) <= ctx:
-                out.append((ids, w))
+                out.append((np.asarray(ids, dtype=np.int32), np.asarray(w, dtype=np.float32)))
         return out
 
     train_ex, val_ex = encode_plan(train_plan), encode_plan(val_plan)
     ntok = sum(len(i) for i, _ in train_ex)
-    say(f"   токенов в train: {ntok:,}; словарь: {bpe.vocab_size}; пропущено длинных: {len(train_plan) - len(train_ex)}")
+    n_plan = len(train_plan)
+    del train_plan, val_plan
+    say(f"   токенов в train: {ntok:,}; словарь: {bpe.vocab_size}; пропущено длинных: {n_plan - len(train_ex)}")
 
     model = PartLM(cfg)
+    if init:
+        ck = torch.load(os.path.join(MODEL_DIR, "runs", init, "ckpt.pt"), map_location="cpu")
+        model.load_state_dict(ck["model"])
+        say(f"   веса загружены из {init}")
     n_params = model.n_params()
     say(f"   модель: {n_params:,} параметров ({cfg.layers} слоёв, dim {cfg.dim}); P-подстановка: {recipe['_subs']['%P%']}")
     ema = copy.deepcopy(model) if tr.get("ema", 0) > 0 else None
@@ -210,11 +225,11 @@ def main(argv=None):
     step, epoch, seen, loss_ema = 0, 0, 0, None
     say(f"== обучение: {steps} шагов, ~{max_tokens} токенов на батч, bf16={use_bf16}")
     while step < steps:
-        for idxs in make_batches(train_ex, max_tokens, rng):
+        for idxs, L in make_batches(train_ex, max_tokens, rng):
             if step >= steps:
                 break
             model.train()
-            x, y, w = collate(train_ex, idxs)
+            x, y, w = collate(train_ex, idxs, L)
             for g in opt.param_groups:
                 g["lr"] = lr_at(step)
             with torch.autocast("cpu", dtype=torch.bfloat16, enabled=use_bf16):
@@ -237,6 +252,7 @@ def main(argv=None):
             if step % tr.get("eval_every", 500) == 0 or step == steps:
                 tgt = ema if ema is not None else model
                 say(f"   val loss: {evaluate(tgt, val_ex, max_tokens, use_bf16):.3f}" + ("  (EMA)" if ema is not None else ""))
+                torch.save({"model": tgt.state_dict(), "cfg": cfg.to_dict(), "step": step}, os.path.join(run_dir, "ckpt_last.pt"))
         epoch += 1
 
     final = ema if ema is not None else model
