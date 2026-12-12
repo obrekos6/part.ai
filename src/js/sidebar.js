@@ -80,8 +80,8 @@ export function initSidebar(h2) {
   $('#new-chat-btn').innerHTML = `${icon('plus', 18)}Новый чат`;
   $('#search-ico').innerHTML = icon('search', 16);
   $('#sb-close').innerHTML = icon('sidebar', 20);
-  $('#toggle-btn').innerHTML = icon('sidebar', 21);
-  $('#top-new').innerHTML = icon('pencil', 19);
+  $('#toggle-btn').innerHTML = icon('menu', 22);
+  $('#top-new').innerHTML = icon('compose', 20);
   $('#about-btn').innerHTML = `${icon('info', 17)}О проекте`;
 
   $('#toggle-btn').addEventListener('click', toggleSidebar);

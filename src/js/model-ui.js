@@ -188,14 +188,13 @@ function dotClass() {
 
 function renderPill() {
   const e = currentEntry();
-  const name = st.booting ? 'Модель' : labelOf(e);
-  const sub = st.booting ? '…' : e ? e.paramsText : 'интернет';
+  const label = st.booting ? '…' : labelOf(e);
   let extra = '';
   if (e && st.status === 'loading') extra = ` · ${Math.round(st.progress * 100)}%`;
   ui.pill.innerHTML =
     `<span class="model-dot ${dotClass()}"></span>` +
-    `<span class="model-name">${esc(name)}</span>` +
-    `<span class="model-sub">${esc(sub)}${extra}</span>` +
+    `<span class="model-name">part.ai</span>` +
+    `<span class="model-sub">${esc(label)}${extra}</span>` +
     icon('chevron', 14, 'model-chev') +
     `<span class="model-bar" style="transform:scaleX(${e && st.status === 'loading' ? st.progress : 0})"></span>`;
   ui.pill.title = e ? `${labelOf(e)}: ${e.description}` : 'Большая облачная модель (нужен интернет)';
@@ -239,11 +238,7 @@ function renderMenu() {
         `<span class="model-item-title"><b>Облако</b><span class="model-badge">большая модель</span></span>` +
         `<span class="model-item-desc">Умная и серьёзная, отвечает через интернет.</span></span></button>`
       : '') +
-    `<div class="model-sep"></div>` +
-    `<div class="model-settings">` +
-    `<label class="model-row"><span>Креативность</span><input type="range" min="0" max="100" step="5" value="${st.settings.creativity}" id="model-creativity"><output id="model-creativity-out">${st.settings.creativity}%</output></label>` +
-    (currentEntry() && currentEntry().think ? `<label class="model-row check"><input type="checkbox" id="model-showthink"${st.settings.showThink ? ' checked' : ''}><span>Показывать размышления</span></label>` : '') +
-    `</div><div class="model-foot" id="model-foot"></div>`;
+    `<div class="model-foot" id="model-foot"></div>`;
   renderMenuFooter();
 }
 

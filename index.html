@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="color-scheme" content="light dark">
     <title>part.ai</title>
     <meta name="claude:search" content="A chat window where you talk to part.ai, a small neural network trained from scratch that runs entirely in your browser. You type a message and it answers in Russian, with jokes, short code and mini web pages. It has chat history, light and dark themes, a model picker and a code preview panel. Similar to a compact ChatGPT-style assistant.">
@@ -22,7 +22,7 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/src/css/style.css">
     <link rel="icon" type="image/png" href="/favicon.png" />
 </head>
@@ -50,14 +50,19 @@
         </aside>
 
         <div class="main" id="main">
+            <div class="aurora" aria-hidden="true">
+                <div class="au au-bottom"><i></i><i></i><i></i></div>
+                <div class="au au-top"><div class="curtain"></div><div class="streaks"></div></div>
+            </div>
+
             <header class="topbar">
-                <button class="icon-btn" id="toggle-btn" type="button" title="Панель чатов" aria-label="Панель чатов"></button>
-                <div class="topbar-title" id="topbar-title"></div>
-                <button class="icon-btn" id="top-new" type="button" title="Новый чат" aria-label="Новый чат"></button>
+                <button class="icon-btn glass" id="toggle-btn" type="button" title="Панель чатов" aria-label="Панель чатов"></button>
+                <div class="model-slot" id="model-slot"></div>
+                <div class="topbar-title" id="topbar-title" hidden></div>
+                <button class="icon-btn glass" id="top-new" type="button" title="Новый чат" aria-label="Новый чат"></button>
             </header>
 
             <main class="stage is-empty" id="stage">
-                <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
                 <div class="scroll" id="scroll">
                     <section class="welcome" id="welcome">
                         <div class="welcome-logo" id="welcome-logo"></div>
@@ -71,13 +76,10 @@
                 <div class="composer-wrap">
                     <div class="suggestions" id="suggestions"></div>
                     <form class="composer" id="chat-form" autocomplete="off">
-                        <textarea id="message-input" class="composer-input" rows="1" placeholder="Напишите сообщение…" aria-label="Сообщение"></textarea>
-                        <div class="composer-row">
-                            <div id="model-slot" class="model-slot"></div>
-                            <button type="submit" class="send" id="send-btn" aria-label="Отправить" disabled></button>
-                        </div>
+                        <button type="button" class="plus" id="plus-btn" title="Настройки ответа" aria-label="Настройки ответа"></button>
+                        <textarea id="message-input" class="composer-input" rows="1" placeholder="Спросить part.ai" aria-label="Сообщение"></textarea>
+                        <button type="submit" class="send" id="send-btn" aria-label="Отправить" disabled></button>
                     </form>
-                    <p class="foot-note" id="foot-note">part.ai может ошибаться — важное проверяйте.</p>
                 </div>
             </main>
         </div>

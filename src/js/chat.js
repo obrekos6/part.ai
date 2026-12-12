@@ -10,6 +10,7 @@ import {
   labelOf, onModelState, modelState,
 } from './model-ui.js';
 import { safetyReply } from './llm/guard.js';
+import { auroraIdle, waveStart, waveEnd } from './aurora.js';
 
 const ASK_AI_URL = 'https://ymgxlmeqtpyfgxvcclun.supabase.co/functions/v1/ask-ai';
 const MAX_HISTORY = 20;
@@ -63,19 +64,55 @@ function createUser(msg) {
   return h('article', { class: 'msg user', dataset: { id: msg.id } }, h('div', { class: 'bubble', text: msg.content }));
 }
 
+function fadeRange(root, base, chunks, now) {
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const jobs = [];
+  let pos = base;
+  for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+    jobs.push([n, pos, pos + n.data.length]);
+    pos += n.data.length;
+  }
+  for (const [n, a, b] of jobs) {
+    const cuts = [];
+    for (const c of chunks) {
+      const s0 = Math.max(a, c.from);
+      const e0 = Math.min(b, c.to);
+      if (s0 < e0) cuts.push([s0, e0, c.t]);
+    }
+    if (!cuts.length) continue;
+    cuts.sort((x, y) => x[0] - y[0]);
+    const frag = document.createDocumentFragment();
+    let cur = a;
+    for (const [s0, e0, t] of cuts) {
+      if (s0 > cur) frag.append(n.data.slice(cur - a, s0 - a));
+      const sp = document.createElement('span');
+      sp.className = 'fd';
+      sp.style.animationDelay = `-${Math.round(now - t)}ms`;
+      sp.textContent = n.data.slice(s0 - a, e0 - a);
+      frag.append(sp);
+      cur = e0;
+    }
+    if (cur < b) frag.append(n.data.slice(cur - a));
+    n.replaceWith(frag);
+  }
+}
+
 function createBot(msg) {
   const el = h('article', { class: 'msg bot', dataset: { id: msg ? msg.id : '' } });
   const body = h('div', { class: 'bot-body' });
   el.append(body);
-  const view = { el, body, nodes: [], think: null, status: null, foot: null, caret: null };
+  const view = { el, body, nodes: [], think: null, status: null, foot: null, caret: null, fadeLen: 0, chunks: [] };
 
+  // null — убрать; '' — только крутящийся индикатор; строка — индикатор и пояснение (например, загрузка модели)
   view.setStatus = (text, progress) => {
-    if (!text) { if (view.status) { view.status.remove(); view.status = null; } return; }
+    if (text === null || text === undefined) { if (view.status) { view.status.remove(); view.status = null; } return; }
     if (!view.status) {
-      view.status = h('div', { class: 'status' }, h('span', { class: 'dots', html: '<i></i><i></i><i></i>' }), h('span', { class: 'st-text' }), h('span', { class: 'loadbar', hidden: true, html: '<i></i>' }));
+      view.status = h('div', { class: 'status' }, h('span', { class: 'loader', html: '<i></i><i></i><i></i>' }), h('span', { class: 'st-text' }), h('span', { class: 'loadbar', hidden: true, html: '<i></i>' }));
       el.insertBefore(view.status, body);
     }
-    view.status.querySelector('.st-text').textContent = text;
+    const t = view.status.querySelector('.st-text');
+    t.textContent = text;
+    t.hidden = !text;
     const bar = view.status.querySelector('.loadbar');
     bar.hidden = progress == null;
     if (progress != null) bar.firstChild.style.transform = `scaleX(${Math.max(0.03, Math.min(1, progress))})`;
@@ -98,6 +135,8 @@ function createBot(msg) {
 
   view.setText = (text, streaming) => {
     const segs = splitBlocks(text);
+    const now = performance.now();
+    const fresh = [];
     for (let i = 0; i < segs.length; i++) {
       const sg = segs[i];
       const key = sg.type === 'text' ? `t:${sg.content}` : `c:${sg.lang}|${sg.file}|${sg.closed}|${sg.code}`;
@@ -106,8 +145,21 @@ function createBot(msg) {
       if (view.nodes[i]) view.nodes[i].el.replaceWith(node);
       else body.append(node);
       view.nodes[i] = { key, el: node };
+      if (sg.type === 'text') fresh.push(node);
     }
     while (view.nodes.length > segs.length) view.nodes.pop().el.remove();
+    if (streaming) {
+      // новые символы проявляются плавно (как в Gemini): помечаем их и красим в спан с анимацией
+      const mds = view.nodes.map((n) => n.el).filter((e) => e.classList.contains('md'));
+      const total = mds.reduce((a, e) => a + e.textContent.length, 0);
+      if (total > view.fadeLen) { view.chunks.push({ from: view.fadeLen, to: total, t: now }); view.fadeLen = total; }
+      view.chunks = view.chunks.filter((c) => now - c.t < 700);
+      let base = 0;
+      for (const e of mds) {
+        if (fresh.includes(e)) fadeRange(e, base, view.chunks, now);
+        base += e.textContent.length;
+      }
+    }
     if (streaming) {
       if (!view.caret) view.caret = h('span', { class: 'caret' });
       const last = view.nodes[view.nodes.length - 1];
@@ -150,6 +202,7 @@ function createBot(msg) {
     foot.append(h('span', { class: 'meta', text: bits.join(' · ') }));
     el.append(foot);
     view.foot = foot;
+    if (isLast) el.append(h('p', { class: 'disclaimer', text: 'part.ai — небольшая нейросеть и может ошибаться. Проверяйте важное.' }));
   };
 
   if (msg) {
@@ -212,7 +265,9 @@ async function stopRun() {
 }
 
 async function reply(chat) {
-  document.querySelectorAll('.act[data-act="regen"]').forEach((b) => b.remove());
+  document.querySelectorAll('.act[data-act="regen"], .disclaimer').forEach((b) => b.remove());
+  const firstReply = !chat.messages.some((m) => m.role === 'assistant');
+  if (firstReply) waveStart();
   const view = createBot(null);
   thread.append(view.el);
   stick = true;
@@ -248,7 +303,7 @@ async function reply(chat) {
     };
 
     try {
-      view.setStatus('Думаю');
+      view.setStatus('');
       const careful = lastUser && lastUser.role === 'user' ? safetyReply(lastUser.content) : null;
       if (careful) {
         model = 'part.ai';
@@ -272,7 +327,7 @@ async function reply(chat) {
           }
         }
         if (ctl.stopped) throw Object.assign(new Error('stopped'), { stopped: true });
-        view.setStatus('Думаю');
+        view.setStatus('');
         if (useCloud) {
           source = 'cloud';
           model = 'Облако';
@@ -295,7 +350,7 @@ async function reply(chat) {
         ctl.done = true;
         const msg = (err && err.message) || String(err);
         view.setError(text ? `Ответ прервался: ${msg}` : msg, () => reply(chat));
-        if (!text) { run = null; setBusy(false); return; }
+        if (!text) { run = null; waveEnd(); setBusy(false); return; }
       }
     }
 
@@ -317,6 +372,7 @@ async function reply(chat) {
     }
     follow();
     if (run === ctl) run = null;
+    waveEnd();
     setBusy(false);
   })();
   return ctl.promise;
@@ -348,6 +404,7 @@ async function send(text) {
 /* ───────────────────────────── экраны ───────────────────────────── */
 function setEmpty(on) {
   stage.classList.toggle('is-empty', on);
+  auroraIdle(on);
   toBottom.hidden = true;
   const chat = store.active();
   titleEl.textContent = on || !chat ? '' : chat.title;
