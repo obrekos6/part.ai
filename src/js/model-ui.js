@@ -7,6 +7,16 @@ import { icon } from './icons.js';
 import { esc, ruPlural, fmtBytes } from './ui-kit.js';
 import '../css/model-ui.css';
 
+/* Core (Qwen в браузере через WebGPU) недоступна в песочнице: там запрещены запросы на другие серверы */
+const coreOn = import.meta.env.VITE_NO_CLOUD !== '1';
+const loadCore = () => (coreOn ? import('./qwen.js') : Promise.reject(new Error('Core недоступна в этой сборке')));
+const CORE = {
+  id: 'core', engine: 'webllm', version: 0, nick: 'Core', label: 'Core', think: false,
+  description: 'Большая модель Qwen3 на 1,7 млрд параметров: понимает русский, пишет код и тексты. Работает на видеокарте вашего устройства (WebGPU), сообщения никуда не уходят.',
+  paramsText: '1,7 млрд', bytes: 1100 * 1024 * 1024, sampling: { temperature: 0.7, topP: 0.9 },
+};
+const webgpuOk = typeof navigator !== 'undefined' && !!navigator.gpu;
+
 const BASE = import.meta.env.BASE_URL || '/';
 /* в сборке для песочницы (VITE_NO_CLOUD=1) облако недоступно: интернет-запросы к другим серверам запрещены */
 export const cloudAvailable = import.meta.env.VITE_NO_CLOUD !== '1';
@@ -52,7 +62,7 @@ function loadSettings() {
 }
 const saveSettings = () => storage.setJSON(LS_SET, st.settings);
 
-export const models = () => (st.manifest ? st.manifest.models : []);
+export const models = () => [...(st.manifest ? st.manifest.models : []), ...(coreOn ? [CORE] : [])];
 export const visibleModels = () => models().filter((m) => !m.hidden);
 export const setSettings = (patch) => { Object.assign(st.settings, patch); saveSettings(); emitState(); };
 export const currentEntry = () => models().find((m) => m.id === st.selected) || null;
@@ -73,7 +83,14 @@ function startLoad(entry) {
   render();
   let pending;
   try {
-    pending = client.load(entry, (p) => {
+    pending = entry.engine === 'webllm'
+      ? loadCore().then((q) => q.loadQwen((p) => {
+        st.phase = p.phase;
+        st.progress = p.phase === 'init' ? 1 : Math.min(1, p.loaded || 0);
+        renderProgress();
+        notify({ ...p, id: entry.id, entry });
+      }))
+      : client.load(entry, (p) => {
       st.phase = p.phase;
       st.progress = p.total ? Math.min(1, p.loaded / p.total) : 0;
       if (p.phase === 'init') st.progress = 1;
@@ -102,17 +119,19 @@ function startLoad(entry) {
 }
 
 /** Загружает выбранную локальную модель (если ещё не загружена). onProgress({phase, loaded, total, entry}). */
+const isLoaded = (entry) => !!st.infoById[entry.id] && (entry.engine === 'webllm' || client.loadedId === entry.id);
+
 export function ensureModelLoaded(onProgress) {
   const entry = currentEntry();
   if (!entry) return Promise.reject(new Error('локальная модель не выбрана'));
   if (onProgress) progressSubs.add(onProgress);
   const done = () => { if (onProgress) progressSubs.delete(onProgress); };
-  if (client.loadedId === entry.id && st.infoById[entry.id]) {
+  if (isLoaded(entry)) {
     done();
     return Promise.resolve(st.infoById[entry.id]);
   }
   if (loadingId !== entry.id) {
-    loadChain = loadChain.catch(() => {}).then(() => (client.loadedId === entry.id && st.infoById[entry.id] ? st.infoById[entry.id] : startLoad(entry)));
+    loadChain = loadChain.catch(() => {}).then(() => (isLoaded(entry) ? st.infoById[entry.id] : startLoad(entry)));
   }
   const p = loadChain;
   p.then(done, done);
@@ -131,6 +150,12 @@ export async function generate(messages, onEvent) {
     topP: s.topP ?? 0.95,
     repeatPenalty: s.repeatPenalty ?? 1.08,
   };
+  if (entry.engine === 'webllm') {
+    const q = await loadCore();
+    const rc = await q.generateQwen(messages, { temperature: opts.temperature, topP: opts.topP }, onEvent);
+    if (rc.stats && rc.stats.tokensPerSec) { st.tps = rc.stats.tokensPerSec; renderMenuFooter(); }
+    return { ...rc, entry };
+  }
   const r = await client.chat(messages, opts, (ev) => {
     if (ev.type === 'think' && !st.settings.showThink) return;
     onEvent(ev);
@@ -139,7 +164,7 @@ export async function generate(messages, onEvent) {
   return { ...r, entry };
 }
 
-export const stopGenerating = () => client.stop();
+export const stopGenerating = () => { client.stop(); if (coreOn) loadCore().then((q) => q.stopQwen(), () => {}); };
 
 /** Если локальная модель не взлетела — тихо переключаемся на облако. */
 export function fallbackToCloud() {
@@ -148,12 +173,17 @@ export function fallbackToCloud() {
 
 /* ---------------------------------------------------------------- выбор */
 function select(id, { silent = false } = {}) {
+  if (st.selected === 'core' && id !== 'core' && coreOn) {
+    // освобождаем видеопамять, когда уходим с Core
+    delete st.infoById.core;
+    loadCore().then((q) => q.unloadQwen(), () => {});
+  }
   st.selected = id;
   storage.set(LS_SEL, id);
   st.error = null;
   if (id === 'cloud') {
     st.status = 'idle';
-  } else if (client.loadedId === id && st.infoById[id]) {
+  } else if (models().some((m) => m.id === id && isLoaded(m))) {
     st.status = 'ready';
   } else {
     st.status = 'idle';
@@ -172,7 +202,13 @@ async function detectCached() {
     if (!('caches' in window)) return;
     const cache = await caches.open(CACHE_NAME);
     const keys = await cache.keys();
-    for (const m of models()) {
+    try {
+      if (await caches.has('webllm/model')) {
+        const wc = await caches.open('webllm/model');
+        if ((await wc.keys()).some((k) => k.url.includes('Qwen3-1.7B'))) st.cached.add('core');
+      }
+    } catch { /* ok */ }
+    for (const m of models().filter((x) => x.file)) {
       const u = new URL(m.file, modelBase()).href + '?h=';
       if (keys.some((k) => k.url.startsWith(u + (m.sha256 || 'x').slice(0, 16)))) st.cached.add(m.id);
     }
@@ -208,15 +244,16 @@ function renderProgress() {
 
 function itemHTML(m) {
   const sel = st.selected === m.id;
+  const off = m.engine === 'webllm' && !webgpuOk;
   const badge = st.cached.has(m.id) ? '<span class="model-badge ok">скачана</span>' : '';
   const thinks = m.think ? '<span class="model-badge">думает вслух</span>' : '';
   return (
-    `<button type="button" class="model-item${sel ? ' selected' : ''}" role="option" aria-selected="${sel}" data-id="${esc(m.id)}">` +
+    `<button type="button" class="model-item${sel ? ' selected' : ''}${off ? ' off' : ''}" role="option" aria-selected="${sel}" data-id="${esc(m.id)}"${off ? ' disabled' : ''}>` +
     `<span class="model-radio"></span>` +
     `<span class="model-item-main">` +
     `<span class="model-item-title"><b>${esc(labelOf(m))}</b>${m.hidden ? `<i>${esc(m.id)}</i>` : ''}${badge}${thinks}</span>` +
     `<span class="model-item-desc">${esc(m.description)}</span>` +
-    `<span class="model-item-meta">${esc(m.paramsText)} параметров · ${fmtBytes(m.bytes)}</span>` +
+    (off ? `<span class="model-item-meta">Нужен браузер с WebGPU: Chrome или Edge на компьютере, Chrome на Android.</span>` : `<span class="model-item-meta">${esc(m.paramsText)} параметров · ${m.engine === 'webllm' ? 'первая загрузка около 1,1 ГБ, потом из кэша' : fmtBytes(m.bytes)}</span>`) +
     `</span><span class="model-item-bar"></span></button>`
   );
 }
@@ -228,7 +265,7 @@ function renderMenu() {
   const cloudSel = st.selected === 'cloud';
   ui.menu.innerHTML =
     `<div class="model-menu-head">Модель</div>` +
-    `<div class="model-note">Модели работают <b>прямо в вашем браузере</b>: веса скачиваются один раз и остаются в кэше.</div>` +
+    `<div class="model-note">Модели работают <b>прямо в вашем браузере</b>: веса скачиваются один раз и остаются в кэше. Nano — своя маленькая, Core — большая Qwen.</div>` +
     list.map(itemHTML).join('') +
     (older.length ? `<details class="model-more"${olderOpen ? ' open' : ''}><summary>Ранние версии</summary>${older.map(itemHTML).join('')}</details>` : '') +
     (cloudAvailable
@@ -250,7 +287,7 @@ function renderMenuFooter() {
   const i = st.infoById[e.id];
   const bits = [];
   if (st.status === 'error') bits.push(`ошибка загрузки: ${esc(st.error || '')}`);
-  else if (i) bits.push(`${i.layers} ${ruPlural(i.layers, 'слой', 'слоя', 'слоёв')} · память ${i.ctx} токенов`);
+  else if (i && i.layers) bits.push(`${i.layers} ${ruPlural(i.layers, 'слой', 'слоя', 'слоёв')} · память ${i.ctx} токенов`);
   if (st.tps) bits.push(`${Math.round(st.tps)} ток/с на вашем устройстве`);
   f.textContent = bits.join(' · ') || 'Ничего не отправляется на сервер.';
 }
