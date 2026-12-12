@@ -13,7 +13,7 @@ const loadCore = () => (coreOn ? import('./qwen.js') : Promise.reject(new Error(
 const CORE = {
   id: 'core', engine: 'webllm', version: 0, nick: 'Core', label: 'Core', think: false,
   description: 'Большая модель Qwen3 на 1,7 млрд параметров: понимает русский, пишет код и тексты. Работает на видеокарте вашего устройства (WebGPU), сообщения никуда не уходят.',
-  paramsText: '1,7 млрд', bytes: 1100 * 1024 * 1024, sampling: { temperature: 0.7, topP: 0.9 },
+  paramsText: '1,7 млрд', bytes: 1100 * 1024 * 1024, sampling: { temperature: 0.55, topP: 0.9 },
 };
 const webgpuOk = typeof navigator !== 'undefined' && !!navigator.gpu;
 

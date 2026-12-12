@@ -266,6 +266,7 @@ async function reply(chat) {
         let useCloud = !isLocalSelected();
         if (!useCloud) {
           try {
+            ctl.loading = true;
             await ensureModelLoaded((p) => {
               const name = labelOf(p.entry);
               if (p.phase === 'download') view.setStatus(`Загружаю модель ${name} — один раз`, p.total ? p.loaded / p.total : 0);
@@ -277,6 +278,8 @@ async function reply(chat) {
             if (!cloudAvailable) throw new Error(`Не удалось загрузить модель: ${(err && err.message) || err}`);
             fallbackToCloud();
             useCloud = true;
+          } finally {
+            ctl.loading = false;
           }
         }
         if (ctl.stopped) throw Object.assign(new Error('stopped'), { stopped: true });
@@ -467,6 +470,11 @@ export function initChat() {
     if (!text) {
       if (run) stopRun();
       else { form.classList.add('shake'); setTimeout(() => form.classList.remove('shake'), 380); }
+      return;
+    }
+    if (run && run.loading) {
+      // модель ещё скачивается: новое сообщение не должно отменять предыдущий вопрос — просим подождать, текст остаётся в поле
+      toast('Модель ещё загружается. Ваш вопрос уже в очереди, отправьте следующий, когда придёт ответ.', { name: 'info', ms: 3200 });
       return;
     }
     input.value = '';

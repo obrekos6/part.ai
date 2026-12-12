@@ -34,3 +34,19 @@ test('знак «<» в обычном тексте не теряется', asyn
   const { text } = await run(['если a ', '< b, то ', '<b>жирный</b>']);
   assert.equal(text, 'если a < b, то <b>жирный</b>');
 });
+
+import { _fitForTest } from '../src/js/qwen.js';
+
+test('длинный код в старых ответах сжимается, весь разговор помещается', () => {
+  const code = '```html\n' + '<div>строка</div>\n'.repeat(120) + '```';
+  const msgs = [
+    { role: 'user', content: 'привет' }, { role: 'assistant', content: 'Привет.' },
+    { role: 'user', content: 'сделай змейку' }, { role: 'assistant', content: 'Вот код:\n' + code },
+    { role: 'user', content: 'не работает' }, { role: 'assistant', content: 'Исправил:\n' + code },
+    { role: 'user', content: '2-2?' },
+  ];
+  const out = _fitForTest(msgs, 5200);
+  assert.equal(out.length, msgs.length, 'ни одно сообщение не потеряно');
+  assert.ok(out[3].content.includes('[код опущен'), 'старый код сжат');
+  assert.ok(out[5].content.length > 2000, 'последний ответ — целиком');
+});

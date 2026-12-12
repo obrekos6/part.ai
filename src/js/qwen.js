@@ -7,12 +7,19 @@ const MODEL_F16 = 'Qwen3-1.7B-q4f16_1-MLC';
 const MODEL_F32 = 'Qwen3-1.7B-q4f32_1-MLC';
 
 const SYSTEM = [
-  'Ты — part.ai, дружелюбный ассистент в браузере. Отвечай по-русски, понятно и по делу.',
-  'У тебя лёгкий, живой юмор: короткая шутка или ироничное замечание уместны, но никогда не вместо ответа и не в серьёзных темах.',
-  'Пиши коротко: сначала суть, потом детали. Код и разметку давай в блоках ```язык. Списки и таблицы — в markdown.',
-  'Если не знаешь или не уверен — скажи об этом честно и не выдумывай факты. Если спросят, кто ты: ты part.ai, нейросеть на основе открытой модели Qwen, которая работает прямо в браузере пользователя.',
-  'Не показывай рассуждения, сразу отвечай.',
-].join(' ');
+  'Ты — part.ai, ассистент, который работает в браузере пользователя.',
+  'Правила ответа:',
+  '1) Отвечай сразу по сути. Без вступлений («Хорошо», «Конечно», «Давай разберёмся»), без пересказа вопроса и без вежливых концовок вроде «если нужно — помогу».',
+  '2) Коротко: обычно 1–4 предложения. Длиннее — только если просят объяснение, список или код.',
+  '3) Без эмодзи и без воды. Каждое предложение должно нести информацию.',
+  '4) Отвечай на языке вопроса, чаще всего по-русски.',
+  '5) Если вопрос неясен, задай один короткий уточняющий вопрос.',
+  '6) Не выдумывай факты. Если не уверен — так и скажи.',
+  '7) Код давай одним полным рабочим блоком ```язык, пояснение — одной-двумя строками после него.',
+  '8) Помни весь диалог и опирайся на предыдущие сообщения: если пользователь пишет «не работает» или «исправь», он имеет в виду твой последний ответ.',
+  'Юмор: изредка (не чаще, чем в одном ответе из трёх) уместна сухая ироничная фраза; на серьёзные темы не шути.',
+  'Если спросят, кто ты: part.ai — нейросеть на основе открытой модели Qwen, работает прямо в браузере.',
+].join('\n');
 
 let engine = null;
 let modelId = '';
@@ -64,14 +71,24 @@ export function stopQwen() {
   if (engine) { try { engine.interruptGenerate(); } catch { /* нечего прерывать */ } }
 }
 
-/** Укладываем историю в окно 4096 токенов: оставляем последние сообщения (грубо, по символам). */
-function fit(messages) {
+const CODE_RE = /```[\s\S]*?```/g;
+
+/** Длинные блоки кода в старых ответах заменяем пометкой: так в окно 4096 токенов помещается весь разговор, а не только его хвост. */
+function shrink(text) {
+  return text.replace(CODE_RE, (m) => (m.length > 300 ? `\`\`\`\n[код опущен: ${m.split('\n').length - 2} строк]\n\`\`\`` : m));
+}
+
+/** Укладываем историю в окно 4096 токенов (грубая оценка по символам): новое — целиком, старое — сжатое. */
+function fit(messages, budget) {
   const out = [];
   let used = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
-    used += messages[i].content.length;
-    if (used > 7000 && out.length) break;
-    out.unshift({ role: messages[i].role, content: messages[i].content });
+    const m = messages[i];
+    const recent = i >= messages.length - 2; // последний вопрос и последний ответ нужны целиком
+    const content = recent ? m.content : shrink(m.content);
+    used += content.length;
+    if (used > budget && out.length) break;
+    out.unshift({ role: m.role, content });
   }
   return out;
 }
@@ -80,15 +97,23 @@ function fit(messages) {
 export async function generateQwen(messages, { temperature = 0.7, topP = 0.9 }, onEvent) {
   if (!engine) throw new Error('Core не загружена');
   stopped = false;
-  const stream = await engine.chat.completions.create({
-    messages: [{ role: 'system', content: SYSTEM }, ...fit(messages)],
+  const ask = (budget) => engine.chat.completions.create({
+    messages: [{ role: 'system', content: SYSTEM }, ...fit(messages, budget)],
     stream: true,
     stream_options: { include_usage: true },
     temperature,
     top_p: topP,
-    max_tokens: 1200,
+    max_tokens: 900,
     extra_body: { enable_thinking: false },
   });
+  let stream;
+  try {
+    stream = await ask(5200);
+  } catch (err) {
+    // не влезли в окно: пробуем с более коротким хвостом истории
+    if (!/context|window|token/i.test(String((err && err.message) || err))) throw err;
+    stream = await ask(2200);
+  }
   let inThink = false;
   let hold = '';
   let tps = null;
@@ -114,3 +139,4 @@ export async function generateQwen(messages, { temperature = 0.7, topP = 0.9 }, 
 
 /** Только для тестов: подставить поддельный движок. */
 export const _setEngineForTest = (e) => { engine = e; modelId = 'test'; };
+export const _fitForTest = fit;
