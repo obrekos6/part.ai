@@ -106,6 +106,8 @@ function addPython(box, head, code) {
   });
   head.insertBefore(run, head.querySelector('.code-btn'));
   box.append(result);
+  // картинка нужна сразу, без кнопки — и при повторном открытии чата тоже (только в последнем ответе)
+  setTimeout(() => { if (!run.result && box.closest('.msg') === thread.lastElementChild) run.click(); }, 0);
 }
 
 const FADE_MS = 550;
@@ -534,32 +536,41 @@ async function reply(chat) {
   return ctl.promise;
 }
 
+const FIXES = 3; // столько раз подряд модель может переделывать свой код
+
 async function selfCheck(chat, view, ctl, request, answer) {
-  const note = h('div', { class: 'checked', text: 'Проверяю результат…' });
+  let note = null;
+  const say = (text) => { note.textContent = text; follow(); };
   try {
-    const segments = splitBlocks(answer);
-    if (!segments.some((s) => s.type !== 'text')) return;
-    view.el.insertBefore(note, view.foot); // сразу видно, что идёт проверка
-    follow();
-    const found = await collect(view.el, segments, tryPage);
-    if (!found || ctl.stopped) { note.remove(); return; }
-    let verdict = '';
-    const r = await generate(reviewRequest(request, answer, found), (ev) => { if (ev.type === 'text') verdict += ev.text; }, { think: !found.image, search: false, review: true });
-    if (ctl.stopped || r?.stopped) { note.remove(); return; }
-    if (approved(verdict) && !found.failed) { note.textContent = '✓ Проверил: ошибок не нашёл'; return; }
-    if (!verdict.includes('```')) { note.textContent = `Замечание после проверки: ${verdict.trim().slice(0, 300)}`; return; }
-    note.textContent = 'Нашёл недоработку, исправил ниже';
-    const fix = createBot(null);
-    thread.append(fix.el);
-    fix.setText(verdict.trim(), false);
-    fix.el.querySelectorAll('.py-run').forEach((b) => b.click());
-    const m = store.addMessage(chat, { role: 'assistant', content: verdict.trim(), meta: { model: labelOf(currentEntry()), source: 'local' } });
-    fix.el.dataset.id = m.id;
-    fix.setFoot(m, true);
-    follow();
+    for (let round = 0; ; round++) {
+      const segments = splitBlocks(answer);
+      if (!segments.some((s) => s.type !== 'text')) return;
+      note = h('div', { class: 'checked' });
+      view.el.insertBefore(note, view.foot); // сразу видно, что идёт проверка
+      say('Смотрю, что получилось…');
+      const found = await collect(view.el, segments, tryPage);
+      if (!found || ctl.stopped) { note.remove(); return; }
+      if (round === FIXES) { say(found.failed ? 'Ошибка осталась. Напишите, что переделать.' : 'Переделал, код запускается без ошибок.'); return; }
+      say(found.failed ? 'Нашёл ошибку, исправляю…' : 'Проверяю результат…');
+      let verdict = '';
+      const r = await generate(reviewRequest(request, answer, found), (ev) => { if (ev.type === 'text') verdict += ev.text; }, { think: !found.image, search: false, review: true });
+      if (ctl.stopped || r?.stopped) { note.remove(); return; }
+      verdict = verdict.trim();
+      if (approved(verdict) && !found.failed) { say('✓ Проверил: ошибок не нашёл'); return; }
+      if (!verdict.includes('```')) { say(`Замечание после проверки: ${verdict.slice(0, 300)}`); return; }
+      say('Нашёл недоработку, исправил ниже');
+      view = createBot(null);
+      thread.append(view.el);
+      view.setText(verdict, false);
+      view.el.querySelectorAll('.py-run').forEach((b) => b.click());
+      const m = store.addMessage(chat, { role: 'assistant', content: verdict, meta: { model: labelOf(currentEntry()), source: 'local' } });
+      view.el.dataset.id = m.id;
+      view.setFoot(m, true);
+      answer = verdict;
+    }
   } catch (err) {
     console.warn('Самопроверка не удалась:', err);
-    note.textContent = 'Проверить результат не получилось';
+    if (note) note.textContent = 'Проверить результат не получилось';
   }
 }
 
