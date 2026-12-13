@@ -1,14 +1,15 @@
 // Самопроверка: что получилось на самом деле (ошибки, вывод, картинки) — и один вопрос модели, всё ли верно.
 import { shrink } from './photo.js';
+import { runPython } from './python.js';
 
-/** Собирает итоги запуска под ответом. null — проверять нечего (в ответе нет кода). */
-export async function collect(el, segments, tryPage) {
+/** Запускает код из ответа и собирает итоги, ничего не показывая. null — проверять нечего. */
+export async function collect(segments, tryPage) {
   const code = segments.filter((s) => s.type === 'code' && ['python', 'py', 'html', 'htm', 'js', 'javascript'].includes(s.lang));
   if (!code.length) return null;
   const notes = [];
   let picture = null;
-  for (const button of el.querySelectorAll('.py-run')) {
-    const { out, error, images, broken } = await button.result;
+  for (const s of code.filter((x) => ['python', 'py'].includes(x.lang))) {
+    const { out, error, images, broken } = await runPython(s.code);
     if (broken) return null; // Python не загрузился: это не ошибка модели
     notes.push(error ? `Python выдал ошибку:\n${error}` : `Python выполнился. Вывод:\n${out.slice(0, 2000) || '(пусто)'}`);
     if (images[0] && !picture) picture = await (await fetch(`data:image/png;base64,${images[0]}`)).blob();
@@ -21,7 +22,7 @@ export async function collect(el, segments, tryPage) {
   return { failed, notes: notes.join('\n\n'), image: picture ? (await shrink(picture, 900)).split(',')[1] : null };
 }
 
-export function reviewRequest(request, answer, { notes, image }) {
+export function reviewRequest(request, answer, { notes, image }, simpler = false) {
   const content = [
     'Проверка своей работы. Просьба пользователя была такой:',
     request,
@@ -30,6 +31,7 @@ export function reviewRequest(request, answer, { notes, image }) {
     notes,
     image ? 'Получившаяся картинка приложена: посмотри на неё. Всё ли из просьбы на ней есть, видно ли целиком, читается ли текст?' : '',
     'Не доверяй своему ответу. Сверь код с просьбой по пунктам: каждое число и границу диапазона (range не включает конец), каждое требование. Найди ошибки и недоработки. Если всё в порядке, ответь ровно: OK. Иначе одной строкой назови, что не так, и выдай полный новый код одним блоком.',
+    simpler ? 'Ошибки повторяются. Напиши код заново и намного проще: только самые простые команды, без циклов по дробным числам.' : '',
   ].join('\n');
   return [{ role: 'user', content: request }, { role: 'assistant', content: answer }, { role: 'user', content, ...(image ? { images: [image] } : {}) }];
 }

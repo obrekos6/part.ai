@@ -349,12 +349,12 @@ svg.i { flex-shrink: 0; display: block; }
 .think > summary:hover, .think-part > summary:hover { color: var(--text-2); }
 .think .chev { flex: none; transform: rotate(-90deg); transition: transform .2s ease; }
 .think[open] > summary .chev, .think-part[open] > summary .chev { transform: none; }
-.think-part { margin-top: 6px; border: 1px solid var(--border-2); border-radius: 12px; }
+.think-part { margin-top: 4px; }
 .think-part[hidden] { display: none; }
-.think-part > summary { padding: 8px 12px; }
-.think-found-body { display: flex; flex-direction: column; gap: 4px; padding: 0 12px 10px; }
+.think-part > summary { padding: 4px 0; }
+.think-found-body { display: flex; flex-direction: column; gap: 4px; padding: 2px 0 6px; }
 .think-found-body a { color: var(--text-2); }
-.think-text-body { padding: 0 12px 10px; line-height: 1.6; white-space: pre-wrap; max-height: 260px; overflow-y: auto; }
+.think-text-body { padding: 2px 0 6px; line-height: 1.6; white-space: pre-wrap; max-height: 260px; overflow-y: auto; }
 .dots { display: none; grid-template-columns: repeat(2, 5px); gap: 3px; }
 .dots i { width: 5px; height: 5px; border-radius: 50%; animation: dot 1.2s ease-in-out infinite; }
 .dots i:nth-child(1) { background: #6aa3ff; }
@@ -383,5 +383,14 @@ svg.i { flex-shrink: 0; display: block; }
 .py-out .py-err { color: #f2668f; }
 .py-wait { color: var(--text-2); font-size: 14px; }
 
-/* отметка самопроверки */
-.checked { margin: 6px 0; color: var(--text-2); font-size: 14px; }
+
+/* шаги самопроверки и плавное раскрытие */
+.step { padding: 4px 0; }
+.think details.step > summary:hover { color: var(--text-2); }
+.think .step .chev { transform: rotate(-90deg); }
+.think .step[open] > summary .chev { transform: none; }
+.step pre { margin: 4px 0 2px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+:root { interpolate-size: allow-keywords; }
+details.think::details-content, .think details::details-content { height: 0; overflow: clip; opacity: 0; transition: height .28s ease, opacity .28s ease, content-visibility .28s allow-discrete; }
+details.think[open]::details-content, .think details[open]::details-content { height: auto; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { details.think::details-content, .think details::details-content { transition: none; } }

@@ -95,7 +95,7 @@ function addPython(box, head, code) {
     run.disabled = true;
     result.hidden = false;
     result.replaceChildren(h('span', { class: 'py-wait', text: 'Выполняю… первый раз Python загружается дольше' }));
-    run.result = runPython(code);
+    run.result = runPython(code, !!run.result);
     const { out, error, images } = await run.result;
     const parts = [];
     if (out.trim()) parts.push(h('pre', { text: out.trimEnd() }));
@@ -255,6 +255,18 @@ function createBot(msg) {
   view.setSearch = (search, live) => { info = { ...info, search, live: live ? 'search' : null }; drawActivity(); };
   view.setThink = (text, live, secs, tokens = 0) => { info = { ...info, think: text, live: live ? 'think' : null, secs, tokens }; drawActivity(); };
 
+  /** Как получился ответ: одна строка, по нажатию раскрываются шаги. */
+  view.setSteps = (steps, title) => {
+    if (!steps?.length) return;
+    const rows = steps.map((st) => (st.detail
+      ? h('details', { class: 'step' }, h('summary', { html: `<span></span>${icon('chevron', 13, 'chev')}` }), h('pre', { text: st.detail }))
+      : h('div', { class: 'step', text: st.title })));
+    rows.forEach((row, i) => { if (steps[i].detail) row.querySelector('span').textContent = steps[i].title; });
+    const box = h('details', { class: 'think steps' }, h('summary', { html: `<span class="think-label"></span>${icon('chevron', 14, 'chev')}` }), ...rows);
+    box.querySelector('.think-label').textContent = title;
+    el.insertBefore(box, body);
+  };
+
   view.setText = (text, streaming) => {
     const segs = splitBlocks(text);
     let offset = 0; // сколько букв обычного текста было до этого куска
@@ -318,6 +330,7 @@ function createBot(msg) {
   if (msg) {
     if (msg.meta && msg.meta.search) view.setSearch(msg.meta.search, false);
     if (msg.think || (msg.meta && msg.meta.search)) view.setThink(msg.think || '', false, msg.meta && msg.meta.thinkSecs);
+    view.setSteps(msg.meta?.steps, msg.meta?.stepsTitle);
     view.setText(msg.content, false);
   }
   return view;
@@ -402,10 +415,12 @@ async function reply(chat) {
     let search = null;
     let think2 = false; // нужны ли раздумья
     const started = performance.now();
+    const holding = () => source === 'local' && currentEntry()?.engine === 'pc'; // Святогор сначала проверяет себя
     const paint = () => {
       raf = 0;
       if (think) view.setThink(think, !text && !ctl.done, thinkSecs, thinkTokens);
-      if (text) view.setText(text, true);
+      if (text && holding() && text.includes('```')) view.setStatus(`Пишу код · строк: ${text.split('\n').length}`);
+      else if (text) view.setText(text, true);
       follow();
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(paint); };
@@ -519,14 +534,15 @@ async function reply(chat) {
         else view.setError('Модель не смогла ответить. Попробуйте переформулировать вопрос.', () => reply(chat));
       }
     } else {
+      let checked = null;
+      if (!ctl.stopped && holding()) checked = await selfCheck(view, ctl, lastUser.content, text);
+      if (checked) { text = checked.answer; view.setSteps(checked.steps, checked.title); }
+      view.setStatus(null);
       view.setText(text, false);
-      if (!ctl.stopped) view.el.querySelectorAll('.py-run').forEach((b) => b.click()); // свежий ответ запускаем сразу
-      const m = store.addMessage(chat, { role: 'assistant', content: text, think: think || undefined, meta: { model, source, tps: tps || undefined, stopped: ctl.stopped || undefined, thinkSecs: thinkSecs || undefined, search: search || undefined } });
+      const m = store.addMessage(chat, { role: 'assistant', content: text, think: think || undefined, meta: { model, source, tps: tps || undefined, stopped: ctl.stopped || undefined, thinkSecs: thinkSecs || undefined, search: search || undefined, steps: checked?.steps, stepsTitle: checked?.title } });
       view.el.dataset.id = m.id;
       view.setFoot(m, true);
       view.foot.classList.add('appear');
-      // Святогор перепроверяет свой код: запуск, ошибки, картинка — и один раз исправляет
-      if (!ctl.stopped && source === 'local' && currentEntry()?.engine === 'pc') await selfCheck(chat, view, ctl, lastUser.content, text);
     }
     follow();
     if (run === ctl) run = null;
@@ -536,42 +552,57 @@ async function reply(chat) {
   return ctl.promise;
 }
 
-const FIXES = 3; // столько раз подряд модель может переделывать свой код
+const FIXES = 4; // столько раз подряд модель может переделывать свой код
 
-async function selfCheck(chat, view, ctl, request, answer) {
-  let note = null;
-  const say = (text) => { note.textContent = text; follow(); };
+/** Пока ответ не проверен, человек видит только строку с ходом работы. Возвращает проверенный ответ и шаги; null — кода нет. */
+async function selfCheck(view, ctl, request, draft) {
+  const codeOf = (text) => splitBlocks(text).filter((x) => x.type === 'code');
+  if (!codeOf(draft).length) return null;
+  const listing = (text) => codeOf(text).map((x) => x.code).join('\n\n');
+  const steps = [{ title: 'Написал код', detail: listing(draft) }];
+  const started = performance.now();
+  let what = '';
+  const show = () => view.setStatus(`${what} · ${Math.round((performance.now() - started) / 1000)} с`);
+  const say = (text) => { what = text; show(); follow(); };
+  const timer = setInterval(show, 1000);
+  let answer = draft;
+  let fixes = 0;
+  let title = 'Проверил себя';
+  let broken = false; // последний запуск упал с ошибкой
   try {
-    for (let round = 0; ; round++) {
-      const segments = splitBlocks(answer);
-      if (!segments.some((s) => s.type !== 'text')) return;
-      note = h('div', { class: 'checked' });
-      view.el.insertBefore(note, view.foot); // сразу видно, что идёт проверка
-      say('Смотрю, что получилось…');
-      const found = await collect(view.el, segments, tryPage);
-      if (!found || ctl.stopped) { note.remove(); return; }
-      if (round === FIXES) { say(found.failed ? 'Ошибка осталась. Напишите, что переделать.' : 'Переделал, код запускается без ошибок.'); return; }
-      say(found.failed ? 'Нашёл ошибку, исправляю…' : 'Проверяю результат…');
+    for (;;) {
+      say('Запускаю и смотрю, что получилось');
+      const found = await collect(splitBlocks(answer), tryPage);
+      if (!found || ctl.stopped) break;
+      broken = found.failed;
+      steps.push({ title: found.failed ? 'Запустил: ошибка' : 'Запустил и посмотрел', detail: found.notes });
+      if (fixes === FIXES) { if (found.failed) title = 'Не всё получилось'; else title = 'Сделал, сколько смог'; break; }
+      say(found.failed ? 'Нашёл ошибку, переделываю' : 'Проверяю результат');
       let verdict = '';
-      const r = await generate(reviewRequest(request, answer, found), (ev) => { if (ev.type === 'text') verdict += ev.text; }, { think: !found.image, search: false, review: true });
-      if (ctl.stopped || r?.stopped) { note.remove(); return; }
+      const r = await generate(reviewRequest(request, answer, found, found.failed && fixes >= 2), (ev) => { if (ev.type === 'text') verdict += ev.text; }, { think: !found.image && !found.failed, search: false, review: true });
+      if (ctl.stopped || r?.stopped) break;
       verdict = verdict.trim();
-      if (approved(verdict) && !found.failed) { say('✓ Проверил: ошибок не нашёл'); return; }
-      if (!verdict.includes('```')) { say(`Замечание после проверки: ${verdict.slice(0, 300)}`); return; }
-      say('Нашёл недоработку, исправил ниже');
-      view = createBot(null);
-      thread.append(view.el);
-      view.setText(verdict, false);
-      view.el.querySelectorAll('.py-run').forEach((b) => b.click());
-      const m = store.addMessage(chat, { role: 'assistant', content: verdict, meta: { model: labelOf(currentEntry()), source: 'local' } });
-      view.el.dataset.id = m.id;
-      view.setFoot(m, true);
-      answer = verdict;
+      if (approved(verdict) && !found.failed) { steps.push({ title: 'Всё в порядке' }); break; }
+      const blocks = codeOf(verdict);
+      const why = verdict.split('```')[0].trim();
+      if (!blocks.length) { steps.push({ title: 'Замечание', detail: verdict.slice(0, 600) }); if (found.failed) title = 'Не всё получилось'; break; }
+      steps.push({ title: 'Переделал', detail: why || listing(verdict) });
+      answer = 'Готово:\n\n' + blocks.map((x) => `\`\`\`${x.lang}\n${x.code}\n\`\`\``).join('\n\n');
+      fixes += 1;
     }
   } catch (err) {
     console.warn('Самопроверка не удалась:', err);
-    if (note) note.textContent = 'Проверить результат не получилось';
+    steps.push({ title: 'Проверить не получилось' });
+  } finally {
+    clearInterval(timer);
   }
+  // неготовый результат не выдаём: код остаётся только в шагах
+  if (ctl.stopped || broken) {
+    steps.push({ title: 'Последний вариант кода', detail: listing(answer) });
+    answer = ctl.stopped ? 'Остановил: результат ещё не был готов.' : 'Не получилось сделать это без ошибок. Попробуйте попросить проще или напишите «ещё раз».';
+    title = ctl.stopped ? 'Проверка остановлена' : 'Не получилось';
+  }
+  return { answer, steps, title: fixes && title === 'Проверил себя' ? `${title} · переделок: ${fixes}` : title };
 }
 
 async function regenerate(botId) {

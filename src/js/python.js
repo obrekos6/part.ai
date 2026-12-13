@@ -71,9 +71,15 @@ function once(code) {
   });
 }
 
-/** Запуски идут по очереди: поток один. */
-export function runPython(code) {
+const done = new Map(); // последние запуски
+
+/** Запуски идут по очереди: поток один. fresh — выполнить заново (нажали «Запустить» ещё раз). */
+export function runPython(code, fresh = false) {
+  if (!fresh && done.has(code)) return done.get(code);
   const result = queue.then(() => once(code));
   queue = result.catch(() => {});
+  done.set(code, result);
+  result.then((r) => { if (r.broken || (!r.out && !r.images.length && r.error)) done.delete(code); });
+  if (done.size > 12) done.delete(done.keys().next().value);
   return result;
 }
