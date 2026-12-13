@@ -17,7 +17,8 @@ export async function collect(el, segments, tryPage) {
     const errors = await tryPage(s.lang, s.code);
     notes.push(errors.length ? `Страница выдала ошибки:\n${errors.join('\n')}` : 'Страница открылась без ошибок.');
   }
-  return { notes: notes.join('\n\n'), image: picture ? (await shrink(picture, 900)).split(',')[1] : null };
+  const failed = notes.some((n) => /^(Python выдал ошибку|Страница выдала ошибки)/.test(n));
+  return { failed, notes: notes.join('\n\n'), image: picture ? (await shrink(picture, 900)).split(',')[1] : null };
 }
 
 export function reviewRequest(request, answer, { notes, image }) {

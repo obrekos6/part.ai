@@ -537,14 +537,16 @@ async function reply(chat) {
 async function selfCheck(chat, view, ctl, request, answer) {
   const note = h('div', { class: 'checked', text: 'Проверяю результат…' });
   try {
-    const found = await collect(view.el, splitBlocks(answer), tryPage);
-    if (!found || ctl.stopped) return;
-    view.el.append(note);
+    const segments = splitBlocks(answer);
+    if (!segments.some((s) => s.type !== 'text')) return;
+    view.el.insertBefore(note, view.foot); // сразу видно, что идёт проверка
     follow();
+    const found = await collect(view.el, segments, tryPage);
+    if (!found || ctl.stopped) { note.remove(); return; }
     let verdict = '';
     const r = await generate(reviewRequest(request, answer, found), (ev) => { if (ev.type === 'text') verdict += ev.text; }, { think: !found.image, search: false, review: true });
     if (ctl.stopped || r?.stopped) { note.remove(); return; }
-    if (approved(verdict)) { note.textContent = '✓ Проверил: ошибок не нашёл'; return; }
+    if (approved(verdict) && !found.failed) { note.textContent = '✓ Проверил: ошибок не нашёл'; return; }
     if (!verdict.includes('```')) { note.textContent = `Замечание после проверки: ${verdict.trim().slice(0, 300)}`; return; }
     note.textContent = 'Нашёл недоработку, исправил ниже';
     const fix = createBot(null);

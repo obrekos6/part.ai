@@ -164,7 +164,8 @@ async function chat(req, res) {
   }
   if (parts) talk[0].content += `\nДвоичный код уже правильно расшифрован программой (это UTF-8, не ASCII):\n${binaryAnswer(parts)}\nБери этот перевод и сам байты не разбирай.`;
   // поиск даём инструментом: модель сама решает, нужен ли он (кнопка с глобусом его только разрешает)
-  let tools = data.search === true && !isTask(messages) && !messages.slice(-3).some((m) => m.images) ? [SEARCH_TOOL] : undefined;
+  const drawing = /python|питон|пайтон|посчитай|вычисли|нарисуй|график/i.test(asked.content); // тут нужен код, а не Википедия
+  let tools = data.search === true && !drawing && !isTask(messages) && !messages.slice(-3).some((m) => m.images) ? [SEARCH_TOOL] : undefined;
   const send = (obj) => res.write(`${JSON.stringify(obj)}\n`);
   const last = messages[messages.length - 1].content;
   // прямую просьбу «найди» выполняем сами: модель иногда отвечает по памяти
@@ -184,7 +185,7 @@ async function chat(req, res) {
         tools,
         stream: true,
         // задачи на код без раздумий: иначе ждать файла слишком долго
-        think: data.think === true && data.review ? true : data.think === true && !isTask(messages) && !isPlan(messages) && !asked.images && !parts && !/python|питон|пайтон|посчитай|вычисли|нарисуй|график/i.test(asked.content),
+        think: data.think === true && data.review ? true : data.think === true && !isTask(messages) && !isPlan(messages) && !asked.images && !parts && !drawing,
         options: { temperature: within(data.temperature, 0, 1.5, 0.7), top_p: within(data.topP, 0, 1, 0.9), num_ctx: 16384, num_predict: 8192 },
       }),
     });

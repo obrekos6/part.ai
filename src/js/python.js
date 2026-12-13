@@ -6,11 +6,10 @@ let out = '';
 const ready = import('${BASE}pyodide.mjs').then((m) => m.loadPyodide({ indexURL: '${BASE}' }));
 ready.catch(() => {});
 const RUN = \`
-import os, sys, io, base64, shutil, warnings
+import os, sys, io, base64, shutil, tempfile, warnings
 warnings.filterwarnings('ignore', message='.*non-interactive.*')
 os.environ['MPLBACKEND'] = 'Agg'
-shutil.rmtree('/tmp/run', ignore_errors=True)
-os.makedirs('/tmp/run'); os.chdir('/tmp/run')
+folder = tempfile.mkdtemp(); os.chdir(folder)  # каждый запуск — в своей пустой папке
 try:
     exec(compile(CODE, 'code.py', 'exec'), {'__name__': '__main__'})
 finally:
@@ -26,20 +25,21 @@ finally:
             if name.lower().endswith(('.png', '.jpg', '.jpeg', '.gif')):
                 with open(name, 'rb') as f: images.append(base64.b64encode(f.read()).decode())
     IMAGES = images[:4]
+    os.chdir('/'); shutil.rmtree(folder, ignore_errors=True)
 \`;
 onmessage = async ({ data: code }) => {
   out = '';
   let py, globals, error = '';
   try {
     py = await ready;
-    const add = (line) => { if (out.length < 8000) out += line + '\\\\n'; };
+    const add = (line) => { if (out.length < 8000) out += line + '\\n'; };
     py.setStdout({ batched: add });
     py.setStderr({ batched: add });
     await py.loadPackagesFromImports(code, { messageCallback: () => {} }); // без служебных строк «Loading…»
     postMessage({ started: true });
     globals = py.toPy({ CODE: code });
     try { await py.runPythonAsync(RUN, { globals }); }
-    catch (e) { error = String(e.message || e).trim().split('\\\\n').slice(-3).join('\\\\n'); }
+    catch (e) { error = String(e.message || e).trim().split('\\n').slice(-3).join('\\n'); }
     const images = globals.has('IMAGES') ? globals.get('IMAGES').toJs() : [];
     postMessage({ done: true, out, error, images });
   } catch (e) {
