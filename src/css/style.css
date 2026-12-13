@@ -394,3 +394,8 @@ svg.i { flex-shrink: 0; display: block; }
 details.think::details-content, .think details::details-content { height: 0; overflow: clip; opacity: 0; transition: height .28s ease, opacity .28s ease, content-visibility .28s allow-discrete; }
 details.think[open]::details-content, .think details[open]::details-content { height: auto; opacity: 1; }
 @media (prefers-reduced-motion: reduce) { details.think::details-content, .think details::details-content { transition: none; } }
+
+/* просили только картинку: если она получилась, остальное прячем */
+.msg.only-picture:has(.py-out img) :is(.think, .changes, .md, .code > :not(.py-out), .py-out > :not(img)) { display: none; }
+.msg.only-picture .code:has(.py-out img) { border: 0; background: none; }
+.msg.only-picture .code:has(.py-out img) .py-out { border: 0; padding: 0; }

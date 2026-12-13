@@ -3,7 +3,7 @@ import * as store from './store.js';
 import { storage } from './storage.js';
 import { wikiSearch, withSources, searchQuery } from './web.js';
 import { shrink } from './photo.js';
-import { runPython } from './python.js';
+import { runPython, stopPython } from './python.js';
 import { askText } from './dialog.js';
 import { summarize } from './summary.js';
 import { pick } from './greeting.js';
@@ -331,6 +331,7 @@ function createBot(msg) {
     if (msg.meta && msg.meta.search) view.setSearch(msg.meta.search, false);
     if (msg.think || (msg.meta && msg.meta.search)) view.setThink(msg.think || '', false, msg.meta && msg.meta.thinkSecs);
     view.setSteps(msg.meta?.steps, msg.meta?.stepsTitle);
+    el.classList.toggle('only-picture', !!msg.meta?.onlyPicture);
     view.setText(msg.content, false);
   }
   return view;
@@ -384,6 +385,7 @@ async function stopRun() {
   if (!run) return;
   run.stopped = true;
   stopGenerating();
+  stopPython();
   if (run.abort) run.abort.abort();
   try { await run.promise; } catch { /* уже обработано */ }
 }
@@ -537,9 +539,11 @@ async function reply(chat) {
       let checked = null;
       if (!ctl.stopped && holding()) checked = await selfCheck(view, ctl, lastUser.content, text);
       if (checked) { text = checked.answer; view.setSteps(checked.steps, checked.title); }
+      const onlyPicture = wantsOnlyPicture(lastUser.content);
+      view.el.classList.toggle('only-picture', onlyPicture);
       view.setStatus(null);
       view.setText(text, false);
-      const m = store.addMessage(chat, { role: 'assistant', content: text, think: think || undefined, meta: { model, source, tps: tps || undefined, stopped: ctl.stopped || undefined, thinkSecs: thinkSecs || undefined, search: search || undefined, steps: checked?.steps, stepsTitle: checked?.title } });
+      const m = store.addMessage(chat, { role: 'assistant', content: text, think: think || undefined, meta: { model, source, tps: tps || undefined, stopped: ctl.stopped || undefined, thinkSecs: thinkSecs || undefined, search: search || undefined, steps: checked?.steps, stepsTitle: checked?.title, onlyPicture: onlyPicture || undefined } });
       view.el.dataset.id = m.id;
       view.setFoot(m, true);
       view.foot.classList.add('appear');
@@ -552,12 +556,14 @@ async function reply(chat) {
   return ctl.promise;
 }
 
+const wantsOnlyPicture = (text) => /только (картинк|изображени|фото|рисун)|(картинк|изображени|рисун)[а-яё]* без [^.!?]{0,15}текста/i.test(text);
+
 const FIXES = 4; // столько раз подряд модель может переделывать свой код
 
 /** Пока ответ не проверен, человек видит только строку с ходом работы. Возвращает проверенный ответ и шаги; null — кода нет. */
 async function selfCheck(view, ctl, request, draft) {
   const codeOf = (text) => splitBlocks(text).filter((x) => x.type === 'code');
-  if (!codeOf(draft).length) return null;
+  if (!codeOf(draft).some((x) => ['python', 'py', 'html', 'htm', 'js', 'javascript'].includes(x.lang))) return null; // проверять нечего
   const listing = (text) => codeOf(text).map((x) => x.code).join('\n\n');
   const steps = [{ title: 'Написал код', detail: listing(draft) }];
   const started = performance.now();
@@ -573,6 +579,7 @@ async function selfCheck(view, ctl, request, draft) {
     for (;;) {
       say('Запускаю и смотрю, что получилось');
       const found = await collect(splitBlocks(answer), tryPage);
+      if (!found) title = 'Проверить не получилось';
       if (!found || ctl.stopped) break;
       broken = found.failed;
       steps.push({ title: found.failed ? 'Запустил: ошибка' : 'Запустил и посмотрел', detail: found.notes });

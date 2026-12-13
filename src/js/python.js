@@ -7,6 +7,7 @@ const ready = import('${BASE}pyodide.mjs').then((m) => m.loadPyodide({ indexURL:
 ready.catch(() => {});
 const RUN = \`
 import os, sys, io, base64, shutil, tempfile, warnings
+sys.set_int_max_str_digits(0)  # огромные числа тоже можно превратить в текст
 warnings.filterwarnings('ignore', message='.*non-interactive.*')
 os.environ['MPLBACKEND'] = 'Agg'
 folder = tempfile.mkdtemp(); os.chdir(folder)  # каждый запуск — в своей пустой папке
@@ -50,12 +51,17 @@ onmessage = async ({ data: code }) => {
 `;
 
 let worker = null;
+let cancel = null;
+
+/** «Стоп»: прерываем то, что выполняется прямо сейчас. */
+export const stopPython = () => cancel?.('Остановлено.');
 let queue = Promise.resolve();
 
 function once(code) {
   return new Promise((resolve) => {
     worker ||= new Worker(URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' })), { type: 'module' });
-    const stop = (error) => { worker.terminate(); worker = null; resolve({ out: '', error, images: [] }); };
+    const stop = (error) => { clearTimeout(timer); cancel = null; worker.terminate(); worker = null; resolve({ out: '', error, images: [] }); };
+    cancel = stop;
     // первый раз Python скачивается (десятки мегабайт), сам код — не дольше 30 секунд
     let timer = setTimeout(() => stop('Python не загрузился. Проверьте интернет и нажмите «Запустить».'), 120_000);
     worker.onerror = () => { clearTimeout(timer); stop('Python не загрузился. Проверьте интернет и нажмите «Запустить».'); };
@@ -63,6 +69,7 @@ function once(code) {
       clearTimeout(timer);
       if (data.started) timer = setTimeout(() => stop('Код работал дольше 30 секунд и остановлен.'), 30_000);
       else {
+        cancel = null;
         if (data.broken) { worker.terminate(); worker = null; } // не загрузился — в следующий раз заново
         resolve(data);
       }
