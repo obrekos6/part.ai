@@ -39,8 +39,21 @@ function showError(msg) {
   body.append(box);
 }
 window.addEventListener('message', (e) => {
-  if (e.data && e.data.partai === 'err' && el && !el.hidden) showError(e.data.m);
+  if (e.data && e.data.partai === 'err' && el && !el.hidden && e.source === $('#pv-body iframe')?.contentWindow) showError(e.data.m);
 });
+
+/** Открывает код в невидимой песочнице на пару секунд и возвращает ошибки, которые он выдал. */
+export function tryPage(lang, code, ms = 2500) {
+  return new Promise((resolve) => {
+    const errors = [];
+    const frame = h('iframe', { sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', style: 'position:fixed;left:-9999px;width:800px;height:600px', 'aria-hidden': 'true' });
+    const listen = (e) => { if (e.source === frame.contentWindow && e.data?.partai === 'err' && errors.length < 5) errors.push(e.data.m); };
+    window.addEventListener('message', listen);
+    frame.srcdoc = withSpy(buildDoc(lang, code));
+    document.body.append(frame);
+    setTimeout(() => { window.removeEventListener('message', listen); frame.remove(); resolve(errors); }, ms);
+  });
+}
 
 function ensure() {
   if (el) return el;

@@ -24,7 +24,7 @@ export const cutNote = (answer) => `${(answer.match(/^```/gm) || []).length % 2 
 
 export const pcStop = () => { if (current) current.abort(); };
 
-export async function pcGenerate(messages, { temperature, topP, think, search }, onEvent) {
+export async function pcGenerate(messages, { temperature, topP, think, search, review }, onEvent) {
   current = new AbortController();
   const { signal } = current;
   let tps = null;
@@ -33,7 +33,7 @@ export async function pcGenerate(messages, { temperature, topP, think, search },
     const post = (key) => fetch(`${SERVER}/__pc/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(key ? { 'X-Part-Key': encodeURIComponent(key) } : {}) },
-      body: JSON.stringify({ messages, temperature, topP, think, search }),
+      body: JSON.stringify({ messages, temperature, topP, think, search, review }),
       signal,
     });
     let res = await post(savedKey());

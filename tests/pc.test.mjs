@@ -48,4 +48,8 @@ test('план нужен только для задач', async () => {
   assert.ok(!isTask(u('как ты думаешь, из какой игры этот персонаж?')));
   assert.ok(!isTask(u('сделай это', { images: ['x'] })));
   assert.ok(!isTask(u('напиши поздравление')));
+  const { isPlan } = await import('../server/pc-model.js');
+  for (const t of ['Сделай план, как будто для большой задачи', 'составь план сайта', 'Это план текстом, у тебя есть другой']) assert.ok(isPlan(u(t)) && !isTask(u(t)), t);
+  assert.ok(!isPlan(u('сделай игру про планеты')));
+  assert.ok(!isPlan(u('что такое план Маршалла?')));
 });

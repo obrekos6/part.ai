@@ -3,6 +3,7 @@ import * as store from './store.js';
 import { storage } from './storage.js';
 import { wikiSearch, withSources, searchQuery } from './web.js';
 import { shrink } from './photo.js';
+import { runPython } from './python.js';
 import { askText } from './dialog.js';
 import { summarize } from './summary.js';
 import { pick } from './greeting.js';
@@ -10,7 +11,8 @@ import { icon } from './icons.js';
 import { h, $, toast, copyText, flashButton } from './ui-kit.js';
 import { splitBlocks, renderMarkdown } from './markdown.js';
 import { highlight } from './highlight.js';
-import { openPreview, isPreviewable } from './preview.js';
+import { openPreview, isPreviewable, tryPage } from './preview.js';
+import { collect, reviewRequest, approved } from './check.js';
 import {
   isLocalSelected, currentEntry, ensureModelLoaded, generate, stopGenerating, fallbackToCloud, cloudAvailable,
   labelOf, needsThinking,
@@ -79,8 +81,31 @@ function makeCode(seg) {
     head.append(open, save);
   }
   head.append(copy);
-  if (card) return h('div', { class: `code card${seg.closed ? '' : ' live'}` }, head);
-  return h('div', { class: 'code' }, head, h('pre', {}, h('code', { html: highlight(seg.code, seg.lang) })));
+  const box = card ? h('div', { class: `code card${seg.closed ? '' : ' live'}` }, head) : h('div', { class: 'code' }, head, h('pre', {}, h('code', { html: highlight(seg.code, seg.lang) })));
+  if (seg.closed && ['python', 'py'].includes(seg.lang)) addPython(box, head, seg.code);
+  return box;
+}
+
+/** Кнопка «Запустить» и результат под кодом: что напечатано и какие получились картинки. */
+function addPython(box, head, code) {
+  const run = h('button', { class: 'code-btn primary py-run', type: 'button', title: 'Выполнить Python в песочнице браузера', html: `${icon('zap', 15)}Запустить` });
+  const result = h('div', { class: 'py-out' });
+  result.hidden = true;
+  run.addEventListener('click', async () => {
+    run.disabled = true;
+    result.hidden = false;
+    result.replaceChildren(h('span', { class: 'py-wait', text: 'Выполняю… первый раз Python загружается дольше' }));
+    run.result = runPython(code);
+    const { out, error, images } = await run.result;
+    const parts = [];
+    if (out.trim()) parts.push(h('pre', { text: out.trimEnd() }));
+    for (const data of images) parts.push(h('img', { src: `data:image/png;base64,${data}`, alt: 'Картинка из Python' }));
+    if (error) parts.push(h('pre', { class: 'py-err', text: error }));
+    result.replaceChildren(...(parts.length ? parts : [h('span', { class: 'py-wait', text: 'Выполнено, вывода нет' })]));
+    run.disabled = false;
+  });
+  head.insertBefore(run, head.querySelector('.code-btn'));
+  box.append(result);
 }
 
 const FADE_MS = 550;
@@ -493,10 +518,13 @@ async function reply(chat) {
       }
     } else {
       view.setText(text, false);
+      if (!ctl.stopped) view.el.querySelectorAll('.py-run').forEach((b) => b.click()); // свежий ответ запускаем сразу
       const m = store.addMessage(chat, { role: 'assistant', content: text, think: think || undefined, meta: { model, source, tps: tps || undefined, stopped: ctl.stopped || undefined, thinkSecs: thinkSecs || undefined, search: search || undefined } });
       view.el.dataset.id = m.id;
       view.setFoot(m, true);
       view.foot.classList.add('appear');
+      // Святогор перепроверяет свой код: запуск, ошибки, картинка — и один раз исправляет
+      if (!ctl.stopped && source === 'local' && currentEntry()?.engine === 'pc') await selfCheck(chat, view, ctl, lastUser.content, text);
     }
     follow();
     if (run === ctl) run = null;
@@ -504,6 +532,33 @@ async function reply(chat) {
     setBusy(false);
   })();
   return ctl.promise;
+}
+
+async function selfCheck(chat, view, ctl, request, answer) {
+  const note = h('div', { class: 'checked', text: 'Проверяю результат…' });
+  try {
+    const found = await collect(view.el, splitBlocks(answer), tryPage);
+    if (!found || ctl.stopped) return;
+    view.el.append(note);
+    follow();
+    let verdict = '';
+    const r = await generate(reviewRequest(request, answer, found), (ev) => { if (ev.type === 'text') verdict += ev.text; }, { think: !found.image, search: false, review: true });
+    if (ctl.stopped || r?.stopped) { note.remove(); return; }
+    if (approved(verdict)) { note.textContent = '✓ Проверил: ошибок не нашёл'; return; }
+    if (!verdict.includes('```')) { note.textContent = `Замечание после проверки: ${verdict.trim().slice(0, 300)}`; return; }
+    note.textContent = 'Нашёл недоработку, исправил ниже';
+    const fix = createBot(null);
+    thread.append(fix.el);
+    fix.setText(verdict.trim(), false);
+    fix.el.querySelectorAll('.py-run').forEach((b) => b.click());
+    const m = store.addMessage(chat, { role: 'assistant', content: verdict.trim(), meta: { model: labelOf(currentEntry()), source: 'local' } });
+    fix.el.dataset.id = m.id;
+    fix.setFoot(m, true);
+    follow();
+  } catch (err) {
+    console.warn('Самопроверка не удалась:', err);
+    note.textContent = 'Проверить результат не получилось';
+  }
 }
 
 async function regenerate(botId) {

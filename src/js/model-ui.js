@@ -136,7 +136,7 @@ export function ensureModelLoaded(onProgress) {
 const HARD = /(\d\s*[-+*/×÷^=]\s*\d|почему|зачем|докаж|реши|посчита|сколько|код|скрипт|напиши|сдела|создай|исправ|перепиш|алгоритм|логик|задач|объясни|сравни|план)/i;
 export const needsThinking = (text) => text.length > 80 || HARD.test(text);
 
-export async function generate(messages, onEvent, { think = false, search = false } = {}) {
+export async function generate(messages, onEvent, { think = false, search = false, review = false } = {}) {
   const entry = currentEntry();
   if (!entry) throw new Error('локальная модель не выбрана');
   const s = entry.sampling || {};
@@ -145,7 +145,7 @@ export async function generate(messages, onEvent, { think = false, search = fals
   const last = messages[messages.length - 1];
   const thinking = !!entry.think && st.settings.showThink && !!last && needsThinking(last.content);
   if (entry.engine === 'pc') {
-    const done = await pcGenerate(messages, { temperature, topP: s.topP ?? 0.9, think, search }, onEvent);
+    const done = await pcGenerate(messages, { temperature, topP: s.topP ?? 0.9, think, search, review }, onEvent);
     if (done.stats.tokensPerSec) { st.tps = done.stats.tokensPerSec; renderMenuFooter(); }
     return { ...done, entry };
   }

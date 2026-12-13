@@ -374,3 +374,14 @@ svg.i { flex-shrink: 0; display: block; }
 .ask div { display: flex; justify-content: flex-end; gap: 8px; }
 .ask button { padding: 9px 18px; border-radius: 999px; color: var(--text-2); }
 .ask button.ok { background: var(--text); color: var(--bg); font-weight: 700; }
+
+/* результат Python */
+.py-out { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--border-2); }
+.py-out[hidden] { display: none; }
+.py-out pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.py-out img { max-width: 100%; align-self: flex-start; border-radius: 10px; background: #fff; }
+.py-out .py-err { color: #f2668f; }
+.py-wait { color: var(--text-2); font-size: 14px; }
+
+/* отметка самопроверки */
+.checked { margin: 6px 0; color: var(--text-2); font-size: 14px; }

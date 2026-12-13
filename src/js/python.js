@@ -1,0 +1,79 @@
+// Python в браузере (Pyodide) в отдельном потоке: считает и рисует, но до файлов и программ компьютера не дотягивается.
+const BASE = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/';
+
+const WORKER = `
+let out = '';
+const ready = import('${BASE}pyodide.mjs').then((m) => m.loadPyodide({ indexURL: '${BASE}' }));
+ready.catch(() => {});
+const RUN = \`
+import os, sys, io, base64, shutil, warnings
+warnings.filterwarnings('ignore', message='.*non-interactive.*')
+os.environ['MPLBACKEND'] = 'Agg'
+shutil.rmtree('/tmp/run', ignore_errors=True)
+os.makedirs('/tmp/run'); os.chdir('/tmp/run')
+try:
+    exec(compile(CODE, 'code.py', 'exec'), {'__name__': '__main__'})
+finally:
+    images = []
+    if 'matplotlib.pyplot' in sys.modules:
+        plt = sys.modules['matplotlib.pyplot']
+        for n in plt.get_fignums():
+            buf = io.BytesIO(); plt.figure(n).savefig(buf, format='png', bbox_inches='tight', dpi=110)
+            images.append(base64.b64encode(buf.getvalue()).decode())
+        plt.close('all')
+    if not images:
+        for name in sorted(os.listdir('.')):
+            if name.lower().endswith(('.png', '.jpg', '.jpeg', '.gif')):
+                with open(name, 'rb') as f: images.append(base64.b64encode(f.read()).decode())
+    IMAGES = images[:4]
+\`;
+onmessage = async ({ data: code }) => {
+  out = '';
+  let py, globals, error = '';
+  try {
+    py = await ready;
+    const add = (line) => { if (out.length < 8000) out += line + '\\\\n'; };
+    py.setStdout({ batched: add });
+    py.setStderr({ batched: add });
+    await py.loadPackagesFromImports(code, { messageCallback: () => {} }); // без служебных строк «Loading…»
+    postMessage({ started: true });
+    globals = py.toPy({ CODE: code });
+    try { await py.runPythonAsync(RUN, { globals }); }
+    catch (e) { error = String(e.message || e).trim().split('\\\\n').slice(-3).join('\\\\n'); }
+    const images = globals.has('IMAGES') ? globals.get('IMAGES').toJs() : [];
+    postMessage({ done: true, out, error, images });
+  } catch (e) {
+    postMessage({ done: true, out, error: String(e.message || e), images: [], broken: !py });
+  }
+  globals?.destroy();
+};
+`;
+
+let worker = null;
+let queue = Promise.resolve();
+
+function once(code) {
+  return new Promise((resolve) => {
+    worker ||= new Worker(URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' })), { type: 'module' });
+    const stop = (error) => { worker.terminate(); worker = null; resolve({ out: '', error, images: [] }); };
+    // первый раз Python скачивается (десятки мегабайт), сам код — не дольше 30 секунд
+    let timer = setTimeout(() => stop('Python не загрузился. Проверьте интернет и нажмите «Запустить».'), 120_000);
+    worker.onerror = () => { clearTimeout(timer); stop('Python не загрузился. Проверьте интернет и нажмите «Запустить».'); };
+    worker.onmessage = ({ data }) => {
+      clearTimeout(timer);
+      if (data.started) timer = setTimeout(() => stop('Код работал дольше 30 секунд и остановлен.'), 30_000);
+      else {
+        if (data.broken) { worker.terminate(); worker = null; } // не загрузился — в следующий раз заново
+        resolve(data);
+      }
+    };
+    worker.postMessage(code);
+  });
+}
+
+/** Запуски идут по очереди: поток один. */
+export function runPython(code) {
+  const result = queue.then(() => once(code));
+  queue = result.catch(() => {});
+  return result;
+}
