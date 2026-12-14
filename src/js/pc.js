@@ -12,12 +12,15 @@ const savedKey = () => { try { return localStorage.getItem(KEY) || ''; } catch {
 /** Есть ли сервер с моделью рядом. На обычном хостинге (без сервера) вернёт false. */
 export async function pcAvailable() {
   try {
-    const res = await fetch(`${SERVER}/__pc/status`, { signal: AbortSignal.timeout(SERVER ? 7000 : 2500) });
+    const res = await fetch(`${SERVER}/__pc/status`, { signal: AbortSignal.timeout(SERVER ? 15000 : 2500) });
     return res.ok && (await res.json()).ok === true;
   } catch {
     return false;
   }
 }
+
+/** Модель живёт на чужом для этой страницы компьютере: тогда о молчании сервера стоит сказать. */
+export const pcRemote = Boolean(SERVER);
 
 /** Ответ упёрся в предел длины: закрываем незаконченный блок кода и говорим об этом прямо. */
 export const cutNote = (answer) => `${(answer.match(/^```/gm) || []).length % 2 ? '\n```' : ''}\n\n*Ответ не поместился целиком. Напишите «продолжи».*`;
@@ -62,7 +65,15 @@ export async function pcGenerate(messages, { temperature, topP, think, search, r
         if (!line.trim()) continue;
         const data = JSON.parse(line);
         if (data.error) throw new Error(data.error);
-        if (data.search) onEvent({ type: 'search', search: data.search });
+        if (data.action) {
+          // действие модели остаётся в тексте ответа отдельной строкой
+          if (data.action.running) onEvent({ type: 'action', title: data.action.title });
+          else {
+            const block = `\n\n\`\`\`action\n${JSON.stringify(data.action)}\n\`\`\`\n\n`;
+            answer += block;
+            onEvent({ type: 'text', text: block });
+          }
+        }
         if (data.message && data.message.thinking) onEvent({ type: 'think', text: data.message.thinking });
         if (data.message && data.message.content) { answer += data.message.content; onEvent({ type: 'text', text: data.message.content }); }
         if (data.done_reason === 'length') onEvent({ type: 'text', text: cutNote(answer) });

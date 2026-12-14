@@ -399,3 +399,7 @@ details.think[open]::details-content, .think details[open]::details-content { he
 .msg.only-picture:has(.py-out img) :is(.think, .changes, .md, .code > :not(.py-out), .py-out > :not(img)) { display: none; }
 .msg.only-picture .code:has(.py-out img) { border: 0; background: none; }
 .msg.only-picture .code:has(.py-out img) .py-out { border: 0; padding: 0; }
+
+/* действия модели прямо в тексте ответа */
+.think.action { margin: 6px 0; }
+.think.action .step > span, .think.action summary span { font-family: ui-monospace, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }

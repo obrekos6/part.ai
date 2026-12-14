@@ -6,7 +6,7 @@ import { storage } from './storage.js';
 import { icon } from './icons.js';
 import { esc } from './ui-kit.js';
 import { fullyCached } from './cached.js';
-import { pcAvailable, pcGenerate, pcStop } from './pc.js';
+import { pcAvailable, pcGenerate, pcStop, pcRemote } from './pc.js';
 import '../css/model-ui.css';
 
 /* в сборке для песочницы (VITE_NO_CLOUD=1) облако и локальные модели недоступны: запросы на другие серверы запрещены */
@@ -269,7 +269,14 @@ function renderMenu() {
       `<span class="model-item-title"><b>Облако</b><span class="model-badge">через интернет</span></span>` +
       `<span class="model-item-desc">Ничего не скачивается: сообщения уходят на сервер.</span></span></button>`
     : '';
-  const remote = pcReady ? itemHTML(PC) : cloud;
+  // сервер молчит — пишем это прямо, а не прячем модель без объяснений
+  const silentPc = !pcReady && pcRemote
+    ? '<button type="button" class="model-item off" disabled><span class="model-radio"></span><span class="model-item-main">' +
+      `<span class="model-item-title"><b>${esc(PC.label)}</b></span>` +
+      '<span class="model-item-desc">Сейчас не отвечает. Проверяю ещё раз…</span>' +
+      '<span class="model-item-meta">Если это компьютер с самой моделью, откройте http://127.0.0.1:8787/part.ai/</span></span></button>'
+    : '';
+  const remote = pcReady ? itemHTML(PC) : silentPc + cloud;
   const local = models().filter((m) => m.engine === 'webllm');
   ui.menu.innerHTML =
     (remote ? `<div class="model-menu-head">Без скачивания</div>${remote}` : '') +
@@ -305,8 +312,22 @@ function render() {
 function toggleMenu(open) {
   const want = open === undefined ? ui.menu.hidden : open;
   if (want) renderMenu();
+  if (want) recheckPc();
   ui.menu.hidden = !want;
   ui.pill.setAttribute('aria-expanded', String(want));
+}
+
+let checking = false;
+/** Сервер не ответил при открытии страницы (слабая сеть, только включили): спрашиваем снова. */
+async function recheckPc() {
+  if (pcReady || checking || st.booting) return;
+  checking = true;
+  const ok = await pcAvailable();
+  checking = false;
+  if (!ok) return;
+  pcReady = true;
+  if (storage.get(LS_SEL) === 'pc') select('pc', { silent: true });
+  else render();
 }
 
 function buildUI() {
@@ -352,4 +373,5 @@ export async function initModelUI() {
   // если модель уже скачана, поднимаем её заранее: первый ответ придёт без ожидания
   const entry = currentEntry();
   if (entry && st.cached.has(entry.id) && webgpuOk) preload();
+  if (!pcReady && pcRemote) setTimeout(recheckPc, 3000);
 }

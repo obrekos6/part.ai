@@ -54,7 +54,18 @@ function download(name, code) {
 
 const CARD_FROM = 12; // файл длиннее стольких строк показываем карточкой, а не текстом
 
+function makeAction(seg) {
+  let a = {};
+  try { a = JSON.parse(seg.code); } catch { return h('div'); }
+  const row = a.detail
+    ? h('details', { class: 'step' }, h('summary', { html: `<span></span>${icon('chevron', 13, 'chev')}` }), h('pre', { text: a.detail }))
+    : h('div', { class: 'step' }, h('span'));
+  row.querySelector('span').textContent = a.title || '';
+  return h('div', { class: 'think action' }, row);
+}
+
 function makeCode(seg) {
+  if (seg.lang === 'action') return makeAction(seg);
   const copy = h('button', { class: 'code-btn', type: 'button', title: 'Копировать код', html: `${icon('copy', 15)}Копировать` });
   copy.addEventListener('click', async () => {
     if (await copyText(seg.code)) {
@@ -152,7 +163,7 @@ function markPlan(body, text, streaming) {
   list.classList.add('plan');
   if (list.previousElementSibling?.tagName === 'P') list.previousElementSibling.classList.add('plan-title');
   const steps = [...text.matchAll(/^#{1,4}\s*\**\s*Шаг\s+(\d+)/gim)].map((m) => +m[1]);
-  const fences = (text.match(/^ {0,3}```/gm) || []).length;
+  const fences = (withoutActions(text).match(/^ {0,3}```/gm) || []).length;
   const count = list.children.length;
   // без заголовков: пока файла нет — первый пункт, файл пишется — второй, файл готов — последний
   const now = steps.length ? Math.max(...steps) : !fences ? 1 : fences % 2 ? Math.min(2, count) : count;
@@ -403,7 +414,7 @@ async function reply(chat) {
   run = ctl;
   setBusy(true);
   ctl.promise = (async () => {
-    const history = chat.messages.slice(-MAX_HISTORY).map((m) => ({ role: m.role, content: m.content, ...(photos.has(m.id) ? { images: [photos.get(m.id)] } : {}) }));
+    const history = chat.messages.slice(-MAX_HISTORY).map((m) => ({ role: m.role, content: withoutActions(m.content), ...(photos.has(m.id) ? { images: [photos.get(m.id)] } : {}) }));
     const lastUser = history[history.length - 1];
     let text = '';
     let think = '';
@@ -421,8 +432,11 @@ async function reply(chat) {
     const paint = () => {
       raf = 0;
       if (think) view.setThink(think, !text && !ctl.done, thinkSecs, thinkTokens);
-      if (text && holding() && text.includes('```')) view.setStatus(`Пишу код · строк: ${text.split('\n').length}`);
-      else if (text) view.setText(text, true);
+      if (text && holding() && hasDraftCode(text)) {
+        const code = splitBlocks(text).findIndex((x) => x.type === 'code' && x.lang !== 'action');
+        view.setText(text.split('\n').slice(0, fenceLine(text)).join('\n'), true);
+        view.setStatus(code < 0 ? '' : `строк кода: ${splitBlocks(text)[code].code.split('\n').length}`);
+      } else if (text) view.setText(text, true);
       follow();
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(paint); };
@@ -501,7 +515,8 @@ async function reply(chat) {
           model = labelOf(entry);
           const r = await generate(history, (ev) => {
             if (ev.type === 'think') onThink(ev.text);
-            else if (ev.type === 'text') onText(ev.text);
+            else if (ev.type === 'text') { view.setStatus(null); onText(ev.text); }
+            else if (ev.type === 'action') { view.setStatus(ev.title); follow(); }
             else if (ev.type === 'search') {
               view.setStatus(null);
               search = ev.search;
@@ -556,19 +571,33 @@ async function reply(chat) {
   return ctl.promise;
 }
 
+const ACTION = /```action\n(.*)\n```/g;
+const withoutActions = (text) => text.replace(ACTION, (_, json) => { try { return `(сделал: ${JSON.parse(json).title})`; } catch { return ''; } });
+/** Номер строки, где начинается первый настоящий блок кода. */
+function fenceLine(text) {
+  const lines = text.split('\n');
+  const i = lines.findIndex((l) => /^ {0,3}```(?!action)\S/.test(l));
+  return i < 0 ? lines.length : i;
+}
+const hasDraftCode = (text) => text.replace(ACTION, '').includes('```');
+
 const wantsOnlyPicture = (text) => /только (картинк|изображени|фото|рисун)|(картинк|изображени|рисун)[а-яё]* без [^.!?]{0,15}текста/i.test(text);
 
 const FIXES = 4; // столько раз подряд модель может переделывать свой код
 
 /** Пока ответ не проверен, человек видит только строку с ходом работы. Возвращает проверенный ответ и шаги; null — кода нет. */
 async function selfCheck(view, ctl, request, draft) {
-  const codeOf = (text) => splitBlocks(text).filter((x) => x.type === 'code');
+  const codeOf = (text) => splitBlocks(text).filter((x) => x.type === 'code' && x.lang !== 'action');
+  const fence = (x) => `\`\`\`${x.lang}\n${x.code}\n\`\`\``;
+  // слова и действия из черновика остаются, меняется только код
+  const talk = splitBlocks(draft).map((x) => (x.type === 'text' ? x.content : x.lang === 'action' ? fence(x) : '')).join('\n').trim();
+  const firstPhrase = (text) => text.split(/(?<=[.!?…])\s|\n/)[0].replace(/^ИТОГ:\s*/i, '').slice(0, 90);
   if (!codeOf(draft).some((x) => ['python', 'py', 'html', 'htm', 'js', 'javascript'].includes(x.lang))) return null; // проверять нечего
   const listing = (text) => codeOf(text).map((x) => x.code).join('\n\n');
   const steps = [{ title: 'Написал код', detail: listing(draft) }];
   const started = performance.now();
   let what = '';
-  const show = () => view.setStatus(`${what} · ${Math.round((performance.now() - started) / 1000)} с`);
+  const show = () => view.setStatus([what, `${Math.round((performance.now() - started) / 1000)} с`].filter(Boolean).join(' · '));
   const say = (text) => { what = text; show(); follow(); };
   const timer = setInterval(show, 1000);
   let answer = draft;
@@ -577,24 +606,28 @@ async function selfCheck(view, ctl, request, draft) {
   let broken = false; // последний запуск упал с ошибкой
   try {
     for (;;) {
-      say('Запускаю и смотрю, что получилось');
+      say('');
       const found = await collect(splitBlocks(answer), tryPage);
       if (!found) title = 'Проверить не получилось';
       if (!found || ctl.stopped) break;
       broken = found.failed;
       steps.push({ title: found.failed ? 'Запустил: ошибка' : 'Запустил и посмотрел', detail: found.notes });
       if (fixes === FIXES) { if (found.failed) title = 'Не всё получилось'; else title = 'Сделал, сколько смог'; break; }
-      say(found.failed ? 'Нашёл ошибку, переделываю' : 'Проверяю результат');
       let verdict = '';
-      const r = await generate(reviewRequest(request, answer, found, found.failed && fixes >= 2), (ev) => { if (ev.type === 'text') verdict += ev.text; }, { think: !found.image && !found.failed, search: false, review: true });
+      const r = await generate(reviewRequest(request, answer, found, found.failed && fixes >= 2), (ev) => {
+        if (ev.type !== 'text') return;
+        verdict += ev.text;
+        what = firstPhrase(verdict.split('```')[0]); // ход работы своими словами модели
+        show();
+      }, { think: !found.image && !found.failed, search: false, review: true });
       if (ctl.stopped || r?.stopped) break;
       verdict = verdict.trim();
-      if (approved(verdict) && !found.failed) { steps.push({ title: 'Всё в порядке' }); break; }
+      if (approved(verdict) && !found.failed) { steps.push({ title: firstPhrase(verdict) || 'OK' }); break; }
       const blocks = codeOf(verdict);
       const why = verdict.split('```')[0].trim();
       if (!blocks.length) { steps.push({ title: 'Замечание', detail: verdict.slice(0, 600) }); if (found.failed) title = 'Не всё получилось'; break; }
-      steps.push({ title: 'Переделал', detail: why || listing(verdict) });
-      answer = 'Готово:\n\n' + blocks.map((x) => `\`\`\`${x.lang}\n${x.code}\n\`\`\``).join('\n\n');
+      steps.push({ title: firstPhrase(why) || 'Переделал', detail: why || listing(verdict) });
+      answer = [talk, ...blocks.map(fence)].filter(Boolean).join('\n\n');
       fixes += 1;
     }
   } catch (err) {
